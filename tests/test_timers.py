@@ -6,7 +6,7 @@ import pytest
 from openassist.contracts import PluginContext, ToolError
 from openassist.intents import IntentRouter
 from openassist.plugins import clock, timers
-from openassist.plugins.durations import format_duration, parse_duration
+from openassist.plugins.durations import format_duration, parse_duration, split_duration
 from openassist.registry import ToolRegistry
 
 
@@ -79,7 +79,6 @@ def test_set_phrases(harness: Harness, phrase: str, seconds: int, reply: str) ->
         "set a timer",
         "set a timer for 10 minutes and tell me a joke",
         "set a timer for when the match starts",
-        "what time is it in Tokyo",
         "what time is it when the show starts",
     ],
 )
@@ -137,6 +136,8 @@ def test_finished_timers_are_announced_once(harness: Harness) -> None:
         "what timers do I have",
         "which timers are running",
         "list my timers",
+        "how long is left on it",
+        "how much time is left on it",
     ],
 )
 def test_list_phrases(harness: Harness, phrase: str) -> None:
@@ -346,8 +347,65 @@ def test_create_plugin() -> None:
 
 
 @pytest.mark.parametrize(
+    ("tool", "utterance", "arguments"),
+    [
+        ("set_timer", "remind me in 20 minutes", (0, 20, 0, "")),
+        ("set_timer", "wake me up in half an hour", (0, 30, 0, "")),
+        ("set_timer", "count down 1 minute and 30 seconds", (0, 1, 30, "")),
+        ("set_timer", "add a 10 minute timer for the rice", (0, 10, 0, "rice")),
+        ("set_timer", "set a tea timer 4 minutes", (0, 4, 0, "tea")),
+        ("set_timer", "i want a new timer 5 min", (0, 5, 0, "")),
+        ("set_timer", "set a timer", None),
+        ("set_timer", "wake me up at 7", None),
+        ("set_timer", "remind me in 20 minutes to call marco", None),
+        ("set_timer", "one timer for 5 minutes and one for 10 minutes", None),
+        ("set_timer", "5 minutes and then tell me a joke", None),
+        ("set_timer", "don't set a timer for 5 minutes", None),
+        ("cancel_timer", "forget the timer", {"label": ""}),
+        ("cancel_timer", "kill the pasta timer", {"label": "pasta"}),
+        ("cancel_timer", "get rid of all my timers", {"all_timers": True}),
+        ("cancel_timer", "remove every timer", {"all_timers": True}),
+        ("cancel_timer", "drop the 10 minute timer", None),
+        ("cancel_timer", "please don't cancel the timer", None),
+        ("cancel_timer", "forget it", None),
+        ("list_timers", "check the timer", {}),
+        ("list_timers", "how much longer", None),
+    ],
+)
+def test_example_arguments(harness: Harness, tool: str, utterance: str, arguments: object) -> None:
+    examples = {item.tool: item for item in harness.registry.examples}
+    result = examples[tool].build_args(utterance)
+    if isinstance(arguments, tuple):
+        arguments = dict(zip(("hours", "minutes", "seconds", "label"), arguments, strict=True))
+    assert result == arguments
+
+
+def test_time_left_is_about_a_running_timer(harness: Harness) -> None:
+    examples = {item.tool: item for item in harness.registry.examples}
+    harness.say("set a timer for 10 minutes")
+    assert examples["list_timers"].build_args("how much longer") == {}
+
+
+@pytest.mark.parametrize(
+    ("text", "expected"),
+    [
+        ("give me ten minutes on the clock", (600, "give me on the clock")),
+        ("1 hour 30 minutes", (5400, "")),
+        ("wait an hour and a half please", (5400, "wait please")),
+        ("tell me a story", None),
+        ("a minute ago you said 5 minutes", None),
+    ],
+)
+def test_split_duration(text: str, expected: tuple[int, str] | None) -> None:
+    assert split_duration(text) == expected
+
+
+@pytest.mark.parametrize(
     ("text", "seconds"),
     [
+        ("5 min", 300),
+        ("2 hrs 10 mins", 7800),
+        ("30 sec", 30),
         ("half an hour", 1800),
         ("ninety seconds", 90),
         ("twenty five minutes", 1500),

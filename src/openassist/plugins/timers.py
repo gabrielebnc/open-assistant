@@ -12,8 +12,8 @@ from typing import Any, Protocol
 
 from pydantic import BaseModel, Field
 
-from openassist.contracts import Intent, Plugin, PluginContext, Tool, ToolError
-from openassist.plugins.durations import format_duration, parse_duration
+from openassist.contracts import Examples, Intent, Plugin, PluginContext, Tool, ToolError
+from openassist.plugins.durations import format_duration, parse_duration, split_duration
 
 _MAX_SECONDS = 24 * 3600
 
@@ -93,6 +93,11 @@ class TimerService:
             self._running[key] = _Running(label, seconds, self._clock() + seconds, handle)
         name = f"{_capitalize(label)} timer" if label else "Timer"
         return f"{name} set for {format_duration(seconds)}."
+
+    def is_running(self) -> bool:
+        """Whether any timer is running."""
+        with self._lock:
+            return bool(self._running)
 
     def list_timers(self, args: ListTimersArgs) -> str:
         with self._lock:
@@ -208,10 +213,119 @@ _SET_PHRASES = (
     rf"timer (?:for )?{_DURATION}",
 )
 _LIST_PHRASES = (
-    r"how (?:long|much time)(?: is| do i have)? (?:left|remaining)(?: on (?:my|the) timers?)?",
+    r"how (?:long|much time)(?: is| do i have)? (?:left|remaining)"
+    r"(?: on (?:(?:my|the) timers?|it))?",
     r"(?:what|which) timers (?:do i have|are running)",
     r"list (?:my |the )?timers",
 )
+
+
+_SET_EXAMPLES = (
+    "set a timer for 10 minutes",
+    "start a 5 minute timer",
+    "timer for 30 seconds",
+    "set a pasta timer for 12 minutes",
+    "give me a one hour timer",
+    "tell me when 10 minutes have passed",
+    "let me know in 15 minutes",
+    "count down 20 minutes",
+    "wake me in half an hour",
+    "alert me in 5 minutes",
+    "i need a timer for 2 hours",
+    "can you time 3 minutes",
+    "start counting 45 seconds",
+    "put 8 minutes on the clock",
+    "make a timer of 25 minutes",
+    "start a one hour timer",
+    "new timer for 10 minutes",
+    "time 6 minutes for me",
+    "ping me in 20 minutes",
+    "call me in an hour",
+    "set a rice timer for 18 minutes",
+    "can you start a 40 second timer",
+    "run a 3 minute timer",
+    "nudge me after 15 minutes",
+)
+_LIST_EXAMPLES = (
+    "how long is left",
+    "how much time is left on the timer",
+    "how long is left on my timer",
+    "what timers do i have",
+    "list my timers",
+    "are any timers running",
+    "how long until my timer is done",
+    "when is the timer going to finish",
+    "how many minutes are left on it",
+    "check the timer",
+    "is the pasta timer still running",
+    "how long does the timer have left",
+    "what's the status of my timer",
+    "how much longer for the oven timer",
+    "show timers",
+    "how much longer",
+    "time left",
+    "how long is there left",
+    "how far along is my timer",
+    "is there still time on the timer",
+    "how is the timer doing",
+)
+_CANCEL_EXAMPLES = (
+    "cancel the timer",
+    "stop the timer",
+    "cancel all timers",
+    "delete my timer",
+    "turn the timer off",
+    "cancel the pasta timer",
+    "clear all my timers",
+    "i don't need that timer any more",
+    "remove the timer",
+    "end the timer now",
+    "forget about the timer",
+    "get rid of the timer",
+    "stop my oven timer",
+    "kill the timer",
+    "dismiss the timer",
+    "never mind that timer",
+    "shut the timer off",
+    "switch off the rice timer",
+    "i changed my mind about the timer",
+    "abort the timer",
+)
+_NEGATED = re.compile(r"\b(?:don't|do not|never) (?:set|start|cancel|stop|clear|delete|remove)\b")
+# What follows is a task or a second request, which only the LLM can put into words.
+_MORE_THAN_A_TIMER = re.compile(r"\b(?:and|then|to|at|every)\b|\d")
+_NAMED_TIMER = re.compile(
+    r"\b(?:the|my|an?) (?P<before>[a-z]+) timer\b|\bfor (?:the|my) (?P<after>[a-z]+)$"
+)
+_NOT_A_NAME = _NOT_IN_A_NAME | {"new", "timer", "whole", "quick", "short", "long"}
+
+
+def _named_label(utterance: str) -> str:
+    """The name in a phrase such as "the pasta timer", or an empty string."""
+    match = _NAMED_TIMER.search(utterance)
+    label = (match["before"] or match["after"]) if match else ""
+    return "" if label in _NOT_A_NAME else label
+
+
+def _set_from_words(utterance: str) -> Mapping[str, Any] | None:
+    found = split_duration(utterance)
+    if found is None or _NEGATED.search(utterance):
+        return None
+    total, rest = found
+    if _MORE_THAN_A_TIMER.search(rest):
+        return None
+    minutes, seconds = divmod(total, 60)
+    return {"hours": 0, "minutes": minutes, "seconds": seconds, "label": _named_label(rest)}
+
+
+def _cancel_from_words(utterance: str) -> Mapping[str, Any] | None:
+    if "timer" not in utterance or _NEGATED.search(utterance):
+        return None
+    if re.search(r"\btimers\b|\b(?:all|every|both)\b", utterance):
+        return {"all_timers": True}
+    if re.search(r"\d|\band\b", utterance):
+        return None
+    return {"label": _named_label(utterance)}
 
 
 def _intents() -> tuple[Intent, ...]:
@@ -233,6 +347,10 @@ def _intents() -> tuple[Intent, ...]:
 
 
 def build_plugin(service: TimerService) -> Plugin:
+    def list_args(utterance: str) -> Mapping[str, Any] | None:
+        """Without the word, "how much longer?" is only about a timer when one is running."""
+        return {} if "timer" in utterance or service.is_running() else None
+
     return Plugin(
         name="timers",
         tools=(
@@ -251,6 +369,11 @@ def build_plugin(service: TimerService) -> Plugin:
             Tool("cancel_timer", "Cancel a running timer.", CancelTimerArgs, service.cancel_timer),
         ),
         intents=_intents(),
+        examples=(
+            Examples("set_timer", _SET_EXAMPLES, _set_from_words),
+            Examples("list_timers", _LIST_EXAMPLES, list_args),
+            Examples("cancel_timer", _CANCEL_EXAMPLES, _cancel_from_words),
+        ),
         close=service.close,
     )
 

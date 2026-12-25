@@ -54,24 +54,61 @@ def test_date_phrases(registry: ToolRegistry, phrase: str) -> None:
 
 
 @pytest.mark.parametrize(
-    "phrase", ["what time is it in Tokyo", "what time is it when the show starts"]
+    "phrase",
+    [
+        "what time is it in Japan",
+        "what time is it in San Juan",
+        "what time is it in tokyo and rome",
+        "what time is it when the show starts",
+    ],
 )
 def test_other_questions_go_to_the_llm(registry: ToolRegistry, phrase: str) -> None:
     assert IntentRouter(registry).respond(phrase) is None
 
 
 @pytest.mark.parametrize(
+    ("phrase", "place"),
+    [
+        ("What time is it in Tokyo?", "Tokyo"),
+        ("what's the time in New York", "New York"),
+        ("current time in london", "London"),
+        ("do you know what time it is in Rome", "Rome"),
+    ],
+)
+def test_time_in_a_city(registry: ToolRegistry, phrase: str, place: str) -> None:
+    reply = IntentRouter(registry).respond(phrase)
+    assert reply == f"It's 3:05 AM on Saturday in {place}."
+
+
+@pytest.mark.parametrize("tool", ["get_time", "get_date"])
+@pytest.mark.parametrize(
+    ("utterance", "arguments"),
+    [
+        ("got the time", {}),
+        ("what month are we in", {}),
+        ("time over in rome", None),
+        ("what will the date be tomorrow", None),
+    ],
+)
+def test_example_arguments(
+    registry: ToolRegistry, tool: str, utterance: str, arguments: dict[str, str] | None
+) -> None:
+    examples = {item.tool: item for item in registry.examples}
+    assert examples[tool].build_args(utterance) == arguments
+
+
+@pytest.mark.parametrize(
     ("zone", "place"), [("Asia/Tokyo", "Tokyo"), ("America/New_York", "New York")]
 )
 def test_time_in_a_zone(registry: ToolRegistry, zone: str, place: str) -> None:
-    reply = registry.call("get_time", {"timezone": zone})
+    reply = registry.call("get_time_in_place", {"timezone": zone})
     assert reply == f"It's 3:05 AM on Saturday in {place}."
 
 
 @pytest.mark.parametrize("zone", ["Mars/Olympus", "../etc/passwd"])
 def test_unknown_zone(registry: ToolRegistry, zone: str) -> None:
     with pytest.raises(ToolError, match="^I don't know that time zone.$"):
-        registry.call("get_time", {"timezone": zone})
+        registry.call("get_time_in_place", {"timezone": zone})
 
 
 @pytest.mark.parametrize(("hour", "expected"), [(0, "12:00 AM"), (12, "12:00 PM")])
