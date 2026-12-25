@@ -203,6 +203,9 @@ FOR_THE_LLM = (
     "You shouldn't cancel the timer",
     "Leave all my timers",
     "Replace the timer",
+    "I don't want the timer off",
+    "I don't want my timers off",
+    "I don't want the pasta timer off",
 )
 
 
