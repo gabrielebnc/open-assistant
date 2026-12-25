@@ -5,15 +5,17 @@ import logging
 import sys
 import threading
 from collections.abc import Callable, Sequence
+from contextlib import AbstractContextManager, nullcontext
 from pathlib import Path
 
 import httpx
 import numpy as np
 from pydantic import ValidationError
 
-from openassist.app import build_app, light_model_dir
+from openassist.app import App, build_app, light_model_dir
 from openassist.config import DEFAULT_CONFIG_PATH, Config, load_config
 from openassist.contracts import FRAME_SAMPLES, SAMPLE_RATE
+from openassist.display.launcher import WINDOW_MISSING, window
 from openassist.light.encoder import download_light_model, light_model_files, light_model_is_ready
 from openassist.registry import load_plugins
 from openassist.speech.microphone import MicrophoneSource
@@ -43,6 +45,9 @@ def main(argv: Sequence[str] | None = None) -> int:
         config = load_config(args.config)
     except (OSError, ValueError) as error:
         return _config_error(f"{args.config or DEFAULT_CONFIG_PATH}: {_describe(error)}")
+    if getattr(args, "display", False):
+        display = config.display.model_copy(update={"mode": "window"})
+        config = config.model_copy(update={"display": display})
     command: Callable[[Config], int] = args.run_command
     return command(config)
 
@@ -55,11 +60,14 @@ def _build_parser() -> argparse.ArgumentParser:
     for name, command, description in (
         ("run", _run, "listen and answer by voice"),
         ("text", _text, "answer typed requests"),
+        ("display", _display, "open the window of a running assistant"),
         ("setup", _setup, "download the speech models"),
         ("doctor", _doctor, "check that everything works"),
     ):
         subparser = commands.add_parser(name, help=description, description=description)
         subparser.set_defaults(run_command=command)
+        if command in (_run, _text):
+            subparser.add_argument("--display", action="store_true", help="also open the window")
     return parser
 
 
@@ -88,12 +96,33 @@ def _show(line: str) -> None:
     print(line, flush=True)
 
 
+def _layout_file(config: Config) -> Path:
+    return config.data_dir / "window.ini"
+
+
+def _window(config: Config, app: App) -> AbstractContextManager[None]:
+    """The window, if the configuration asks for one and the panels are served."""
+    if config.display.mode == "window" and app.display:
+        return window(app.display.url, _layout_file(config))
+    return nullcontext()
+
+
+def _display(config: Config) -> int:
+    try:
+        from openassist.window.main import run
+    except ImportError:
+        logger.debug("Could not import the window library", exc_info=True)
+        print(WINDOW_MISSING, file=sys.stderr)
+        return 2
+    return run(f"http://127.0.0.1:{config.display.port}", _layout_file(config))
+
+
 def _text(config: Config) -> int:
     try:
         app = build_app(config, announce=_show, on_slow_tool=lambda: _show(_SLOW_TOOL_NOTICE))
     except ValueError as error:
         return _config_error(_describe(error))
-    with app:
+    with app, _window(config, app):
         interactive = sys.stdin.isatty()
         try:
             while True:
@@ -173,7 +202,7 @@ def _run_voice(config: Config) -> int:
         )
     except ValueError as error:
         return _config_error(_describe(error))
-    with app, source:
+    with app, source, _window(config, app):
         loop.run(threading.Event())
     return 0
 
