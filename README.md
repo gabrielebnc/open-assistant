@@ -1,0 +1,239 @@
+# openassist
+
+openassist is a voice assistant that runs on your own computer. It listens for a wake word,
+answers by voice, and uses only open-source software. No paid model or LLM API is used.
+
+It answers simple requests, such as the time, the date and timers, without a language model. Other
+requests go to a small local language model, which can call tools. The first tool is web search.
+Tools are plugins, so a new tool, such as mail or a calendar, is added without changing the core.
+
+## Install
+
+You need macOS, Python 3.11 or newer, and Homebrew.
+
+```sh
+python3.12 -m venv .venv
+source .venv/bin/activate
+pip install -e '.[voice,dev]'
+brew install llama.cpp
+```
+
+The `voice` extra installs the speech libraries. Without it, text mode still works.
+
+## Start
+
+Run these in order. Step 1 keeps running in its own terminal while the assistant is used.
+
+1. Start the language model server. The first start downloads about 2.3 GB.
+
+   ```sh
+   scripts/run-llm.sh
+   ```
+
+2. Download the speech models and voices. This is needed once.
+
+   ```sh
+   openassist setup
+   ```
+
+3. Check the setup. Each check prints `ok` or `FAIL` with a hint.
+
+   ```sh
+   openassist doctor
+   ```
+
+4. Start the assistant. Allow microphone access for the terminal when macOS asks.
+
+   ```sh
+   openassist run
+   ```
+
+   Say the wake word, then your request. Press Ctrl-C to stop.
+
+`scripts/run-llm.sh` uses the model in the environment variable `OPENASSIST_MODEL`, which defaults to
+`Qwen/Qwen3-4B-GGUF:Q4_K_M`. Any extra arguments are passed to `llama-server`.
+
+## Text mode
+
+Text mode sends typed requests through the same assistant, without microphone or speaker. It is the
+quickest way to try a change.
+
+```sh
+openassist text
+```
+
+Type one request per line and read the reply. Press Ctrl-C or send end of file to stop. You can also
+pipe requests in:
+
+```sh
+printf 'what time is it\nset a timer for 10 minutes\nhow long is left\n' | openassist text
+```
+
+This works with no language model running.
+
+## What works without the language model
+
+These requests are matched by phrases, so they are fast and need no model:
+
+- The time and the date, for example "what time is it" or "what day is it today".
+- Timers, for example "set a timer for 10 minutes for the pasta", "how long is left" and
+  "cancel all timers".
+
+Everything else, including web search, needs the language model server. If it is not running, the
+assistant says that it cannot reach its language model.
+
+## Configuration
+
+The configuration file is `~/.config/openassist/config.toml`. If it does not exist, the defaults are
+used. To use another file, pass `--config PATH` before the command, for example
+`openassist --config my.toml run`.
+
+`config.example.toml` lists every setting with its default. Copy it to the path above and change what
+you need.
+
+The wake word is set in `[speech]`:
+
+- `hey_jarvis` (default)
+- `hey_mycroft`
+- `okay_nabu`
+- `alexa`
+
+`wake_cutoff` sets how sure the detector must be. Raise it if the assistant wakes by mistake.
+
+## How the parts fit together
+
+```
+microphone -> wake word -> recorder (VAD) -> speech to text
+                                                 |
+                                             Assistant           (central manager)
+                                              |       |
+                          tier 1: IntentRouter       tier 2: LLMAgent -> llama-server
+                                              |       |
+                                            ToolRegistry
+                                              |
+                              plugins: clock, timers, web_search, ...
+                                                 |
+speaker <- text to speech <- reply / timer announcement
+```
+
+- `contracts.py` holds the shared types. Modules depend on it, not on each other.
+- `Assistant` asks each tier in turn. A tier returns nothing when it cannot answer, and the next
+  tier tries.
+- `IntentRouter` matches phrases that a plugin supplies. `LLMAgent` sends the request to the
+  language model, which picks a tool.
+- Both tiers call tools through one `ToolRegistry`, so each tool is written once.
+- Plugins are found through the Python entry point group `openassist.plugins`.
+
+## Writing a plugin
+
+A plugin provides tools, and optionally intents, which are phrases that call a tool without the
+language model. The example below is a complete plugin that rolls a die. It has one tool, one intent
+and an entry point.
+
+Create the package `openassist_dice` with this file as `openassist_dice/plugin.py`:
+
+```python
+"""A plugin that rolls a die."""
+
+import random
+import re
+
+from pydantic import BaseModel, Field
+
+from openassist.contracts import Intent, Plugin, PluginContext, Tool
+
+
+class RollArgs(BaseModel):
+    sides: int = Field(default=6, ge=2, le=100, description="Number of sides on the die")
+
+
+def roll(args: RollArgs) -> str:
+    return f"You rolled a {random.randint(1, args.sides)}."
+
+
+def create_plugin(context: PluginContext) -> Plugin:
+    return Plugin(
+        name="dice",
+        tools=(Tool("roll_die", "Roll a die and report the result.", RollArgs, roll),),
+        intents=(Intent("roll_die", re.compile(r"roll (?:a |the )?die"), lambda match: {}),),
+    )
+```
+
+Then add the entry point to the `pyproject.toml` of that package:
+
+```toml
+[project.entry-points."openassist.plugins"]
+dice = "openassist_dice.plugin:create_plugin"
+```
+
+Install it with `pip install -e .` in the package folder, then add `dice` to `enabled_plugins` in the
+configuration file:
+
+```toml
+enabled_plugins = ["clock", "timers", "web_search", "dice"]
+```
+
+Rules for plugins:
+
+- A tool handler returns a sentence that can be spoken. Raise `ToolError` with a sentence when the
+  tool fails.
+- The language model sees the tool name, its description and its arguments, so describe them
+  clearly.
+- An intent's pattern is matched against the whole request, after it is lowercased and punctuation
+  is removed.
+- A tool that waits on the network should set `slow=True`, so the assistant says that it is looking
+  something up.
+- Plugin settings come from `[plugin_settings.<name>]` in the configuration file.
+
+## Using Ollama instead of llama-server
+
+Any server that speaks the OpenAI chat protocol works. To use Ollama, start it and pull a model that
+supports tools, for example `ollama pull qwen3:4b`. Then set these values in the configuration file:
+
+```toml
+[llm]
+base_url = "http://127.0.0.1:11434/v1"
+model = "qwen3:4b"
+```
+
+## Using a self-hosted SearXNG
+
+By default, web search uses the `ddgs` library. To search through your own SearXNG instance first,
+set its address:
+
+```toml
+[plugin_settings.web_search]
+searxng_url = "http://127.0.0.1:8080"
+```
+
+SearXNG must allow the JSON format. In its `settings.yml`, add `json` to `search.formats`:
+
+```yaml
+search:
+  formats:
+    - html
+    - json
+```
+
+If the SearXNG request fails, the assistant falls back to `ddgs`.
+
+## Limits
+
+- Speech recognition, speech output and the language model run on your computer.
+- Web search sends your query to public search engines.
+- Search can fail. The assistant then says that search is unavailable.
+- Timers are lost when the program stops.
+- The assistant cannot be interrupted while it is speaking. It does not listen while it speaks or
+  thinks.
+- Only English is supported.
+- `piper-tts` is licensed under GPL-3.0-or-later. The project has no licence file yet, so the
+  licence of the whole program is not decided.
+
+## Development
+
+```sh
+.venv/bin/ruff check . && .venv/bin/ruff format --check . && .venv/bin/mypy && .venv/bin/pytest
+```
+
+Tests do not use the network, the microphone, the speaker or the speech models. Tests that do use
+the speech models are marked `models` and run with `.venv/bin/pytest -m models`.
