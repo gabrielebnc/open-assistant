@@ -8,8 +8,9 @@ from collections.abc import Callable
 from datetime import date
 from typing import Any
 
-from openassist.contracts import ToolError
+from openassist.contracts import Exchange, ToolError
 from openassist.llm.client import ChatClient
+from openassist.llm.grounding import unsupported
 from openassist.registry import ToolRegistry
 from openassist.text import clean_for_speech
 
@@ -35,6 +36,7 @@ REMINDER = (
     "\n(For any fact about the world, call web_search first. Do not offer to search: search. "
     "If asked for a joke, story or poem, make one up.)"
 )
+UNCONFIRMED = "I could not confirm this, so it may be wrong."
 NO_ANSWER = "Sorry, I don't have an answer for that."
 INVALID_ARGUMENTS = "Error: the arguments were not valid JSON."
 MAX_TOOL_ROUNDS = 4
@@ -87,10 +89,37 @@ class LLMAgent:
         # The messages of each exchange. Tool calls stay in, or the model stops making them.
         self._history: deque[list[dict[str, Any]]] = deque(maxlen=HISTORY_EXCHANGES)
         self._last_reply = 0.0
+        self._exchanges = 0  # remembered from other tiers, to number their tool calls
 
-    def respond(self, text: str) -> str:
+    def remember(self, exchange: Exchange) -> None:
+        """Add an exchange that another tier answered, so that a follow-up question can use it."""
+        self._forget_old_exchanges()
+        self._exchanges += 1
+        call = {
+            "id": f"earlier_{self._exchanges}",
+            "type": "function",
+            "function": {
+                "name": exchange.tool,
+                "arguments": json.dumps(dict(exchange.arguments)),
+            },
+        }
+        result = {"role": "tool", "tool_call_id": call["id"], "content": exchange.reply}
+        self._history.append(
+            [
+                {"role": "user", "content": exchange.request},
+                {"role": "assistant", "content": None, "tool_calls": [call]},
+                _shorten(result),
+                {"role": "assistant", "content": exchange.reply},
+            ]
+        )
+        self._last_reply = self._clock()
+
+    def _forget_old_exchanges(self) -> None:
         if self._clock() - self._last_reply > self._history_seconds:
             self._history.clear()
+
+    def respond(self, text: str) -> str:
+        self._forget_old_exchanges()
         messages: list[dict[str, Any]] = [{"role": "system", "content": self._system_prompt()}]
         for exchange in self._history:
             messages.extend(exchange)
@@ -98,6 +127,8 @@ class LLMAgent:
         messages.append({"role": "user", "content": text + REMINDER})
 
         answer = clean_for_speech(self._converse(messages)) or NO_ANSWER
+        if self._is_unconfirmed(answer, messages[start:]):
+            answer = f"{UNCONFIRMED} {answer}"
         self._history.append(
             [
                 {"role": "user", "content": text},
@@ -107,6 +138,26 @@ class LLMAgent:
         )
         self._last_reply = self._clock()
         return answer
+
+    def _is_unconfirmed(self, answer: str, exchange: list[dict[str, Any]]) -> bool:
+        """Whether the answer states names or numbers that the tool results do not contain."""
+        names = {
+            call["function"]["name"]
+            for message in exchange
+            for call in message.get("tool_calls") or ()
+        }
+        if not any(self._registry.is_evidence(name) for name in names):
+            return False
+        sources = [self._system_prompt()]
+        for message in exchange:
+            sources.append(message.get("content") or "")
+            sources.extend(
+                call["function"]["arguments"] for call in message.get("tool_calls") or ()
+            )
+        missing = unsupported(answer, "\n".join(sources))
+        if missing:
+            logger.debug("Not in the tool results: %s", ", ".join(missing))
+        return bool(missing)
 
     def _system_prompt(self) -> str:
         today = self._today()
