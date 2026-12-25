@@ -3,8 +3,7 @@
 # Every value below is the default. Remove a line to keep the default.
 
 # Where models, voices and other downloaded files are kept.
-# Default: ~/.local/share/openassist (commented out because TOML does not expand "~").
-# data_dir = "~/.local/share/openassist"
+data_dir = "~/.local/share/openassist"
 
 # Plugins to load, by name. Available: clock, timers, web_search.
 enabled_plugins = ["clock", "timers", "web_search"]

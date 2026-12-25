@@ -222,6 +222,8 @@ If the SearXNG request fails, the assistant falls back to `ddgs`.
 - Speech recognition, speech output and the language model run on your computer.
 - Web search sends your query to public search engines.
 - Search can fail. The assistant then says that search is unavailable.
+- Answers from web search can be wrong. The small language model only sees short extracts of the
+  pages.
 - Timers are lost when the program stops.
 - The assistant cannot be interrupted while it is speaking. It does not listen while it speaks or
   thinks.
