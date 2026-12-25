@@ -11,14 +11,15 @@ import httpx
 import numpy as np
 from pydantic import ValidationError
 
-from openassist.app import build_app
+from openassist.app import build_app, light_model_dir
 from openassist.config import DEFAULT_CONFIG_PATH, Config, load_config
 from openassist.contracts import FRAME_SAMPLES, SAMPLE_RATE
+from openassist.light.encoder import download_light_model, light_model_files, light_model_is_ready
 from openassist.registry import load_plugins
 from openassist.speech.microphone import MicrophoneSource
 from openassist.speech.player import SpeakerPlayer, tone
 from openassist.speech.recorder import UtteranceRecorder
-from openassist.speech.stt import WhisperTranscriber, whisper_model_path
+from openassist.speech.stt import WhisperTranscriber, is_whisper_model, whisper_model_path
 from openassist.speech.tts import PiperSynthesizer
 from openassist.speech.vad import SileroVad
 from openassist.speech.wake import MicroWakeWordDetector
@@ -178,6 +179,15 @@ def _run_voice(config: Config) -> int:
 
 
 def _setup(config: Config) -> int:
+    if config.light.enabled:
+        directory = light_model_dir(config)
+        try:
+            download_light_model(directory)
+        except OSError as error:
+            print(error, file=sys.stderr)
+            return 1
+        for path in light_model_files(directory):
+            _show(f"Light model: {path}")
     try:
         # Creating them downloads whatever is missing.
         WhisperTranscriber(config.speech.stt_model, _whisper_dir(config))
@@ -206,7 +216,12 @@ def _doctor(config: Config) -> int:
             "see the errors above and the plugin settings in the configuration",
         ),
         ("LLM server", _check_server(config), "run scripts/run-llm.sh"),
-        ("Speech models", _check_models(config), "openassist setup"),
+        ("Light model", _check_light_model(config), "openassist setup"),
+        (
+            "Speech models",
+            _check_models(config),
+            "delete damaged files, then run: openassist setup",
+        ),
         (
             "Speaker",
             _check_output(),
@@ -251,8 +266,22 @@ def _check_server(config: Config) -> bool:
     return True
 
 
+def _check_light_model(config: Config) -> bool:
+    return not config.light.enabled or light_model_is_ready(light_model_dir(config))
+
+
 def _check_models(config: Config) -> bool:
-    return all(path.is_file() for path in (_whisper_file(config), *_voice_files(config)))
+    """Whether the files are present and whole. A damaged Whisper file is never loaded."""
+    if not all(path.is_file() for path in (_whisper_file(config), *_voice_files(config))):
+        return False
+    try:
+        if not is_whisper_model(_whisper_file(config)):
+            return False
+        PiperSynthesizer(config.speech.tts_voice, _voices_dir(config))
+    except (ImportError, OSError):
+        logger.debug("Could not check the speech models", exc_info=True)
+        return False
+    return True
 
 
 def _check_output() -> bool:

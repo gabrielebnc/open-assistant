@@ -1,15 +1,26 @@
 """Composition of the text side of the assistant."""
 
+import logging
 from collections.abc import Callable
+from pathlib import Path
 from types import TracebackType
 from typing import Self
 
 from openassist.assistant import Assistant
 from openassist.config import Config
+from openassist.contracts import Responder
 from openassist.intents import IntentRouter
+from openassist.light.encoder import SentenceEncoder, light_model_is_ready
+from openassist.light.router import LightRouter
 from openassist.llm.agent import LLMAgent
 from openassist.llm.client import ChatClient
 from openassist.registry import ToolRegistry, load_plugins
+
+logger = logging.getLogger(__name__)
+
+
+def light_model_dir(config: Config) -> Path:
+    return config.data_dir / "light"
 
 
 class App:
@@ -38,7 +49,7 @@ class App:
 def build_app(
     config: Config, *, announce: Callable[[str], None], on_slow_tool: Callable[[], None]
 ) -> App:
-    """Load the enabled plugins and connect both tiers to them."""
+    """Load the enabled plugins and connect the tiers to them."""
     registry = load_plugins(config.enabled_plugins, config.plugin_settings, announce)
     client = ChatClient(config.llm)
     agent = LLMAgent(
@@ -47,4 +58,19 @@ def build_app(
         history_seconds=config.llm.history_seconds,
         on_slow_tool=on_slow_tool,
     )
-    return App(Assistant([IntentRouter(registry), agent]), registry, client)
+    tiers: list[Responder] = [IntentRouter(registry, agent.remember)]
+    if config.light.enabled and registry.examples:
+        directory = light_model_dir(config)
+        if light_model_is_ready(directory):
+            encoder = SentenceEncoder(directory)
+            tiers.append(
+                LightRouter(
+                    registry,
+                    encoder.encode,
+                    threshold=config.light.threshold,
+                    on_answer=agent.remember,
+                )
+            )
+        else:
+            logger.warning("The light model is missing or damaged. Run: openassist setup")
+    return App(Assistant([*tiers, agent]), registry, client)
