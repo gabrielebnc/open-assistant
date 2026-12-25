@@ -314,6 +314,27 @@ def test_setup_creates_both_models_and_prints_their_paths(
     assert str(tmp_path / "data" / "voices" / "en_US-ljspeech-medium.onnx") in output
 
 
+@pytest.mark.parametrize("command", ["run", "setup"])
+@pytest.mark.parametrize("error_type", [OSError, ValueError])
+def test_speech_model_that_does_not_load_exits_1(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+    command: str,
+    error_type: type[Exception],
+) -> None:
+    install_fake_speech(monkeypatch)
+
+    def fail(*args: object) -> object:
+        raise error_type("the model is broken")
+
+    monkeypatch.setattr(cli, "WhisperTranscriber", fail)
+
+    assert cli.main(["--config", write_config(tmp_path), command]) == 1
+
+    assert capsys.readouterr().err == "Could not load the speech models: the model is broken\n"
+
+
 def prepare_healthy_system(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> FakeSpeech:
     speech = install_fake_speech(monkeypatch)
     speech.frames = [frame(1)] * 32
@@ -326,8 +347,9 @@ def prepare_healthy_system(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> F
         path.parent.mkdir(parents=True, exist_ok=True)
         path.touch()
 
-    def get(url: str, timeout: float) -> httpx.Response:
+    def get(url: str, timeout: float, trust_env: bool) -> httpx.Response:
         assert url == "http://127.0.0.1:1/v1/models"
+        assert trust_env is False
         return httpx.Response(200, request=httpx.Request("GET", url))
 
     monkeypatch.setattr(httpx, "get", get)
@@ -370,7 +392,7 @@ def test_doctor_reports_every_failing_check(
     for library in VOICE_LIBRARIES:
         monkeypatch.setitem(sys.modules, library, None)
 
-    def get(url: str, timeout: float) -> httpx.Response:
+    def get(url: str, timeout: float, trust_env: bool) -> httpx.Response:
         raise httpx.ConnectError("refused")
 
     monkeypatch.setattr(httpx, "get", get)
