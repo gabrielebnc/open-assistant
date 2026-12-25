@@ -1,6 +1,9 @@
 """Speech to text with whisper.cpp."""
 
+import math
+import os
 import re
+import struct
 from pathlib import Path
 from tempfile import TemporaryDirectory
 
@@ -11,6 +14,16 @@ from openassist.contracts import SAMPLE_RATE, Pcm
 # Whisper ignores very short audio, so shorter input is padded to this length.
 _MIN_SAMPLES = int(1.25 * SAMPLE_RATE)
 _GGML_MAGIC = b"lmgg"  # the first bytes of every Whisper model file
+# For each number format of whisper.cpp: how many values a block holds, and its size in bytes.
+_TENSOR_KINDS = {
+    0: (1, 4),
+    1: (1, 2),
+    2: (32, 18),
+    3: (32, 20),
+    6: (32, 22),
+    7: (32, 24),
+    8: (32, 34),
+}
 _MARKERS = re.compile(r"\[[^\]]*\]|\([^)]*\)")
 
 
@@ -24,9 +37,33 @@ def whisper_model_path(model: str, models_dir: Path) -> Path:
     return models_dir / f"ggml-{model}.bin"
 
 
-def _is_model_file(path: Path) -> bool:
+def is_whisper_model(path: Path) -> bool:
+    """Whether the file is a whole Whisper model. Reads the structure, not the numbers."""
+    size = path.stat().st_size
     with path.open("rb") as file:
-        return file.read(len(_GGML_MAGIC)) == _GGML_MAGIC
+
+        def read(count: int) -> tuple[int, ...]:
+            return struct.unpack(f"<{count}i", file.read(4 * count))
+
+        try:
+            if file.read(len(_GGML_MAGIC)) != _GGML_MAGIC:
+                return False
+            header = read(11)
+            expected = 11 + 15 * header[4] + 24 * header[8]  # by audio and text layers
+            mel_bands, mel_width = read(2)
+            file.seek(4 * mel_bands * mel_width, os.SEEK_CUR)
+            for _ in range(read(1)[0]):
+                file.seek(read(1)[0], os.SEEK_CUR)  # one word of the vocabulary
+            tensors = 0
+            while file.tell() < size:
+                dimensions, name_length, kind = read(3)
+                values = math.prod(read(dimensions))
+                block, block_bytes = _TENSOR_KINDS[kind]
+                file.seek(name_length + values // block * block_bytes, os.SEEK_CUR)
+                tensors += 1
+        except (struct.error, KeyError, ValueError, OSError):
+            return False
+        return tensors == expected and file.tell() == size
 
 
 def _ensure_model(model: str, models_dir: Path) -> Path:
@@ -44,11 +81,13 @@ def _ensure_model(model: str, models_dir: Path) -> Path:
             downloaded = download_model(model, directory)
             if downloaded is None:
                 raise ValueError(f"There is no Whisper model called {model}")
-            if not _is_model_file(Path(downloaded)):
+            if not is_whisper_model(Path(downloaded)):
                 raise OSError(f"The download of the Whisper model {model} failed. Try again later")
             Path(downloaded).replace(path)
-    if not _is_model_file(path):
-        raise OSError(f"{path} is not a Whisper model. Delete it and run: openassist setup")
+    if not is_whisper_model(path):
+        raise OSError(
+            f"{path} is not a complete Whisper model. Delete it and run: openassist setup"
+        )
     return path
 
 

@@ -1,4 +1,5 @@
 import re
+import struct
 import sys
 from collections.abc import Callable
 from dataclasses import dataclass, field
@@ -11,7 +12,7 @@ import pytest
 
 from openassist.contracts import AudioClip, Pcm
 from openassist.speech.player import SpeakerPlayer, tone
-from openassist.speech.stt import WhisperTranscriber, clean_transcript
+from openassist.speech.stt import WhisperTranscriber, clean_transcript, is_whisper_model
 from openassist.speech.tts import PiperSynthesizer
 
 
@@ -34,8 +35,19 @@ class WhisperLog:
     audio: list[np.ndarray] = field(default_factory=list)
     downloads: list[tuple[str, str]] = field(default_factory=list)
     download: Callable[[str, str], str | None] = lambda model, directory: write_model(
-        model, directory, b"lmgg"
+        model, directory, whisper_file()
     )
+
+
+def ints(*values: int) -> bytes:
+    return struct.pack(f"<{len(values)}i", *values)
+
+
+def whisper_file(kind: int = 0, tensors: int = 11) -> bytes:
+    """The smallest file with the structure of a Whisper model without audio and text layers."""
+    header = b"lmgg" + ints(*[0] * 11) + ints(1, 2) + bytes(8) + ints(1) + ints(3) + b"the"
+    data = {0: 4 * 64, 1: 2 * 64, 7: 2 * 24}[kind]
+    return header + tensors * (ints(2, 1, kind) + ints(32, 2) + b"t" + bytes(data))
 
 
 def write_model(model: str, directory: str, content: bytes) -> str:
@@ -90,7 +102,7 @@ def test_transcriber_loads_model_into_created_directory(
 def test_transcriber_does_not_download_an_existing_model(
     whisper: WhisperLog, tmp_path: Path
 ) -> None:
-    (tmp_path / "ggml-base.en.bin").write_bytes(b"lmgg")
+    (tmp_path / "ggml-base.en.bin").write_bytes(whisper_file())
 
     WhisperTranscriber("base.en", tmp_path)
 
@@ -108,9 +120,10 @@ def interrupt_download(model: str, directory: str) -> str:
     [
         (lambda model, directory: None, ValueError),
         (lambda model, directory: write_model(model, directory, b"<html>"), OSError),
+        (lambda model, directory: write_model(model, directory, whisper_file()[:-1]), OSError),
         (interrupt_download, KeyboardInterrupt),
     ],
-    ids=["unknown model", "not a model", "interrupted"],
+    ids=["unknown model", "not a model", "incomplete", "interrupted"],
 )
 def test_failed_download_leaves_nothing_behind(
     whisper: WhisperLog,
@@ -139,6 +152,31 @@ def test_transcriber_refuses_an_existing_file_that_is_not_a_model(
 
     assert whisper.downloads == []
     assert whisper.init == []
+
+
+@pytest.mark.parametrize("kind", [0, 1, 7])
+def test_whole_whisper_model(tmp_path: Path, kind: int) -> None:
+    path = tmp_path / "model.bin"
+    path.write_bytes(whisper_file(kind))
+    assert is_whisper_model(path)
+
+
+@pytest.mark.parametrize(
+    "content",
+    [
+        b"",
+        b"lmgg",
+        b"<html>",
+        whisper_file()[:100],
+        whisper_file()[:-1],
+        whisper_file(tensors=10),
+        whisper_file() + b"x",
+    ],
+)
+def test_damaged_whisper_model(tmp_path: Path, content: bytes) -> None:
+    path = tmp_path / "model.bin"
+    path.write_bytes(content)
+    assert not is_whisper_model(path)
 
 
 def test_transcribe_empty_input_skips_model(whisper: WhisperLog, tmp_path: Path) -> None:
@@ -243,6 +281,20 @@ def test_synthesizer_downloads_only_when_a_file_is_missing(
 
     assert piper.downloads == ([("v", tmp_path)] if downloads else [])
     assert piper.loaded == [tmp_path / "v.onnx"]
+
+
+def test_damaged_voice(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
+    class PiperVoice:
+        @staticmethod
+        def load(path: Path) -> None:
+            raise RuntimeError("INVALID_PROTOBUF")
+
+    fake_module(monkeypatch, "piper_tts", PiperVoice=PiperVoice)
+    for name in ("v.onnx", "v.onnx.json"):
+        (tmp_path / name).touch()
+
+    with pytest.raises(OSError, match=re.escape(str(tmp_path / "v.onnx"))):
+        PiperSynthesizer("v", tmp_path)
 
 
 def test_synthesizer_creates_voices_directory(piper: PiperLog, tmp_path: Path) -> None:

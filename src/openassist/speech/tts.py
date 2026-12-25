@@ -23,7 +23,13 @@ class PiperSynthesizer:
             from piper_tts.download_voices import download_voice
 
             download_voice(voice, voices_dir)
-        self._voice = piper_tts.PiperVoice.load(model_path)
+        try:
+            self._voice = piper_tts.PiperVoice.load(model_path)
+        except Exception as error:  # a damaged file raises types that onnxruntime does not export
+            raise OSError(
+                f"{model_path} is not a working Piper voice. "
+                "Delete it and its .json file and run: openassist setup"
+            ) from error
 
     def synthesize(self, text: str) -> AudioClip:
         parts: list[np.ndarray] = []
