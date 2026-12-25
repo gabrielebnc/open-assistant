@@ -1,0 +1,410 @@
+import io
+import subprocess
+import sys
+from collections.abc import Callable
+from pathlib import Path
+from types import ModuleType, TracebackType
+from typing import Any, Self
+
+import httpx
+import numpy as np
+import pytest
+
+from openassist import cli
+from openassist.config import Config
+from openassist.contracts import FRAME_SAMPLES, AudioClip, Pcm
+from openassist.speech.player import tone
+
+VOICE_LIBRARIES = ("sounddevice", "pywhispercpp", "piper_tts", "pymicro_wakeword", "pysilero_vad")
+
+
+def write_config(tmp_path: Path, top: str = "") -> str:
+    path = tmp_path / "config.toml"
+    data_dir = (tmp_path / "data").as_posix()
+    path.write_text(f'data_dir = "{data_dir}"\n{top}\n[llm]\nbase_url = "http://127.0.0.1:1/v1"\n')
+    return str(path)
+
+
+class Terminal(io.StringIO):
+    def isatty(self) -> bool:
+        return True
+
+
+def test_text_answers_each_line(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    lines = "what time is it\n\n   \nstop\nset a timer for 10 minutes\nhow long is left\n"
+    monkeypatch.setattr("sys.stdin", io.StringIO(lines + "tell me a joke"))
+
+    assert cli.main(["--config", write_config(tmp_path), "text"]) == 0
+
+    output = capsys.readouterr().out.splitlines()
+    assert len(output) == 4
+    assert output[0].startswith("It's ")
+    assert output[1] == "Timer set for 10 minutes."
+    assert output[2].startswith("Your timer has ")
+    assert output[3] == "I can't reach my language model right now."
+
+
+def test_text_prompts_on_a_terminal(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    monkeypatch.setattr("sys.stdin", Terminal("stop\n"))
+
+    assert cli.main(["--config", write_config(tmp_path), "text"]) == 0
+
+    assert capsys.readouterr().out == "> > "
+
+
+class FakeAssistant:
+    def __init__(self, handle: Callable[[str], str]) -> None:
+        self.handle = handle
+
+
+class FakeApp:
+    def __init__(self, handle: Callable[[str], str]) -> None:
+        self.assistant = FakeAssistant(handle)
+        self.closed = False
+
+    def __enter__(self) -> Self:
+        return self
+
+    def __exit__(
+        self,
+        exc_type: type[BaseException] | None,
+        exc_value: BaseException | None,
+        traceback: TracebackType | None,
+    ) -> None:
+        self.closed = True
+
+
+def test_text_prints_announcements_and_slow_tool_notice_until_ctrl_c(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    apps: list[FakeApp] = []
+
+    def fake_build_app(
+        config: Config, *, announce: Callable[[str], None], on_slow_tool: Callable[[], None]
+    ) -> FakeApp:
+        def handle(text: str) -> str:
+            if text == "quit":
+                raise KeyboardInterrupt
+            on_slow_tool()
+            announce("Timer done: pasta.")
+            return "Sunny."
+
+        apps.append(FakeApp(handle))
+        return apps[0]
+
+    monkeypatch.setattr(cli, "build_app", fake_build_app)
+    monkeypatch.setattr("sys.stdin", io.StringIO("weather\nquit\nweather\n"))
+
+    assert cli.main(["--config", write_config(tmp_path), "text"]) == 0
+
+    assert capsys.readouterr().out == "Let me look that up.\nTimer done: pasta.\nSunny.\n"
+    assert apps[0].closed
+
+
+@pytest.mark.parametrize(
+    "content",
+    ["unknown = 1\n", "[speech]\nwake_cutoff = 1.5\n", "not toml\n", None],
+    ids=["unknown key", "bad value", "bad syntax", "missing file"],
+)
+def test_bad_configuration_file_exits_2(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str], content: str | None
+) -> None:
+    path = tmp_path / "config.toml"
+    if content is not None:
+        path.write_text(content)
+
+    assert cli.main(["--config", str(path), "text"]) == 2
+
+    captured = capsys.readouterr()
+    assert captured.err.startswith("Configuration error: ")
+    assert len(captured.err.splitlines()) == 1
+    assert captured.out == ""
+
+
+@pytest.mark.parametrize("command", ["text", "run", "doctor"])
+def test_unknown_plugin_exits_2(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+    command: str,
+) -> None:
+    install_fake_speech(monkeypatch)
+
+    config = write_config(tmp_path, 'enabled_plugins = ["nope"]')
+    assert cli.main(["--config", config, command]) == 2
+
+    error = capsys.readouterr().err
+    assert error.startswith("Configuration error: Unknown plugins: nope.")
+    assert len(error.splitlines()) == 1
+
+
+class FakeSpeech:
+    """Stands in for every speech class, and records how each was built and used."""
+
+    def __init__(self) -> None:
+        self.built: dict[str, tuple[Any, ...]] = {}
+        self.played: list[AudioClip] = []
+        self.spoken: list[str] = []
+        self.frames: list[Pcm] = []
+        self.microphone_open = False
+
+
+class FakeSource:
+    def __init__(self, speech: FakeSpeech) -> None:
+        self._speech = speech
+
+    def __enter__(self) -> Self:
+        self._speech.microphone_open = True
+        return self
+
+    def __exit__(
+        self,
+        exc_type: type[BaseException] | None,
+        exc_value: BaseException | None,
+        traceback: TracebackType | None,
+    ) -> None:
+        self._speech.microphone_open = False
+
+    def read(self, timeout: float) -> Pcm | None:
+        if not self._speech.frames:
+            raise KeyboardInterrupt
+        return self._speech.frames.pop(0)
+
+    def clear(self) -> None:
+        return None
+
+
+class FakeWake:
+    def detect(self, frame: Pcm) -> bool:
+        return bool(frame[0] == 2)
+
+    def reset(self) -> None:
+        return None
+
+
+class FakeVad:
+    def speech_probability(self, frame: Pcm) -> float:
+        return float(frame[0] == 1)
+
+    def reset(self) -> None:
+        return None
+
+
+class FakeTranscriber:
+    def transcribe(self, samples: Pcm) -> str:
+        return "what time is it"
+
+
+class FakeSynthesizer:
+    def __init__(self, speech: FakeSpeech) -> None:
+        self._speech = speech
+
+    def synthesize(self, text: str) -> AudioClip:
+        self._speech.spoken.append(text)
+        return AudioClip(np.zeros(1, dtype=np.int16), 22_050)
+
+
+class FakePlayer:
+    def __init__(self, speech: FakeSpeech) -> None:
+        self._speech = speech
+
+    def play(self, clip: AudioClip) -> None:
+        self._speech.played.append(clip)
+
+
+def frame(value: int) -> Pcm:
+    return np.full(FRAME_SAMPLES, value, dtype=np.int16)
+
+
+def install_fake_speech(monkeypatch: pytest.MonkeyPatch) -> FakeSpeech:
+    speech = FakeSpeech()
+
+    def factory(name: str, instance: object) -> Callable[..., object]:
+        def build(*args: object) -> object:
+            speech.built[name] = args
+            return instance
+
+        return build
+
+    for name, instance in (
+        ("MicrophoneSource", FakeSource(speech)),
+        ("MicroWakeWordDetector", FakeWake()),
+        ("SileroVad", FakeVad()),
+        ("WhisperTranscriber", FakeTranscriber()),
+        ("PiperSynthesizer", FakeSynthesizer(speech)),
+        ("SpeakerPlayer", FakePlayer(speech)),
+    ):
+        monkeypatch.setattr(cli, name, factory(name, instance))
+    return speech
+
+
+def test_run_connects_the_speech_parts_to_the_assistant(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    speech = install_fake_speech(monkeypatch)
+    # The wake word, a spoken command, then enough silence to end it.
+    speech.frames = [frame(2), *[frame(1)] * 8, *[frame(0)] * 30]
+
+    assert cli.main(["--config", write_config(tmp_path), "run"]) == 0
+
+    data_dir = tmp_path / "data"
+    assert speech.built["MicroWakeWordDetector"] == ("hey_jarvis", 0.8)
+    assert speech.built["WhisperTranscriber"] == ("base.en", data_dir / "whisper")
+    assert speech.built["PiperSynthesizer"] == ("en_US-ljspeech-medium", data_dir / "voices")
+    assert [reply[:5] for reply in speech.spoken] == ["It's "]
+    np.testing.assert_array_equal(speech.played[0].samples, tone([880]).samples)
+    assert not speech.microphone_open
+    output = capsys.readouterr().out
+    assert "Ready\nListening\nYou: what time is it\nAssistant: It's " in output
+
+
+def test_run_speaks_announcements_and_slow_tool_notice(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    speech = install_fake_speech(monkeypatch)
+    speech.frames = [frame(0)]
+
+    def fake_build_app(
+        config: Config, *, announce: Callable[[str], None], on_slow_tool: Callable[[], None]
+    ) -> FakeApp:
+        on_slow_tool()
+        announce("Timer done: pasta.")
+        return FakeApp(lambda text: "")
+
+    monkeypatch.setattr(cli, "build_app", fake_build_app)
+
+    assert cli.main(["--config", write_config(tmp_path), "run"]) == 0
+
+    assert speech.spoken == ["Let me look that up.", "Timer done: pasta."]
+    alert = tone([660, 880, 660, 880]).samples
+    np.testing.assert_array_equal(speech.played[1].samples, alert)
+
+
+@pytest.mark.parametrize("command", ["run", "setup"])
+def test_missing_voice_extra_exits_2(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+    command: str,
+) -> None:
+    for library in VOICE_LIBRARIES:
+        monkeypatch.setitem(sys.modules, library, None)
+
+    assert cli.main(["--config", write_config(tmp_path), command]) == 2
+
+    assert capsys.readouterr().err == (
+        "Voice support is not installed. Run: pip install 'openassist[voice]'\n"
+    )
+
+
+def test_setup_creates_both_models_and_prints_their_paths(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    speech = install_fake_speech(monkeypatch)
+
+    assert cli.main(["--config", write_config(tmp_path), "setup"]) == 0
+
+    assert set(speech.built) == {"WhisperTranscriber", "PiperSynthesizer"}
+    output = capsys.readouterr().out
+    assert str(tmp_path / "data" / "whisper" / "ggml-base.en.bin") in output
+    assert str(tmp_path / "data" / "voices" / "en_US-ljspeech-medium.onnx") in output
+
+
+def prepare_healthy_system(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> FakeSpeech:
+    speech = install_fake_speech(monkeypatch)
+    speech.frames = [frame(1)] * 32
+    for name in (
+        "whisper/ggml-base.en.bin",
+        "voices/en_US-ljspeech-medium.onnx",
+        "voices/en_US-ljspeech-medium.onnx.json",
+    ):
+        path = tmp_path / "data" / name
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.touch()
+
+    def get(url: str, timeout: float) -> httpx.Response:
+        assert url == "http://127.0.0.1:1/v1/models"
+        return httpx.Response(200, request=httpx.Request("GET", url))
+
+    monkeypatch.setattr(httpx, "get", get)
+    sounddevice = ModuleType("sounddevice")
+    setattr(sounddevice, "query_devices", lambda kind: {"name": kind})  # noqa: B010
+    monkeypatch.setitem(sys.modules, "sounddevice", sounddevice)
+    return speech
+
+
+def test_doctor_passes(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    prepare_healthy_system(tmp_path, monkeypatch)
+
+    assert cli.main(["--config", write_config(tmp_path), "doctor"]) == 0
+
+    output = capsys.readouterr().out.splitlines()
+    assert len(output) == 5
+    assert all(line.startswith("ok ") for line in output)
+
+
+def test_doctor_reports_a_silent_microphone(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    speech = prepare_healthy_system(tmp_path, monkeypatch)
+    speech.frames = [frame(0)] * 32
+
+    assert cli.main(["--config", write_config(tmp_path), "doctor"]) == 1
+
+    failed = [line for line in capsys.readouterr().out.splitlines() if line.startswith("FAIL")]
+    assert failed == [
+        "FAIL  Microphone: allow microphone access for the terminal in System Settings, "
+        "Privacy & Security"
+    ]
+
+
+def test_doctor_reports_every_failing_check(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    for library in VOICE_LIBRARIES:
+        monkeypatch.setitem(sys.modules, library, None)
+
+    def get(url: str, timeout: float) -> httpx.Response:
+        raise httpx.ConnectError("refused")
+
+    monkeypatch.setattr(httpx, "get", get)
+    config = write_config(tmp_path, "plugin_settings.web_search.nope = 1")
+
+    assert cli.main(["--config", config, "doctor"]) == 1
+
+    output = capsys.readouterr().out.splitlines()
+    assert [line.split(":")[0] for line in output] == [
+        "FAIL  Plugins",
+        "FAIL  LLM server",
+        "FAIL  Speech models",
+        "FAIL  Speaker",
+        "FAIL  Microphone",
+    ]
+
+
+def test_import_and_text_mode_need_no_voice_library(tmp_path: Path) -> None:
+    script = f"""
+import sys
+from openassist.cli import main
+loaded = [name for name in {VOICE_LIBRARIES!r} if name in sys.modules]
+assert not loaded, loaded
+for name in {VOICE_LIBRARIES!r}:
+    sys.modules[name] = None
+sys.exit(main(sys.argv[1:]))
+"""
+    result = subprocess.run(
+        [sys.executable, "-c", script, "--config", write_config(tmp_path), "text"],
+        input="what time is it\n",
+        capture_output=True,
+        text=True,
+        timeout=60,
+    )
+
+    assert result.returncode == 0, result.stderr
+    assert result.stdout.startswith("It's ")
