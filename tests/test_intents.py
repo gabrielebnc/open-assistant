@@ -6,7 +6,7 @@ import pytest
 from pydantic import BaseModel
 
 from openassist.contracts import Exchange, Intent, Plugin, Responder, Tool, ToolError
-from openassist.intents import IntentRouter, normalize
+from openassist.intents import IntentRouter, normalize, tidy
 from openassist.registry import ToolRegistry
 
 
@@ -38,6 +38,18 @@ from openassist.registry import ToolRegistry
 )
 def test_normalize(text: str, expected: str) -> None:
     assert normalize(text) == expected
+
+
+@pytest.mark.parametrize(
+    ("text", "expected"),
+    [
+        ("Hey Jarvis, could you add Milk, please?", "add Milk"),
+        ("okay", "okay"),
+        ("canyon", "canyon"),
+    ],
+)
+def test_tidy(text: str, expected: str) -> None:
+    assert tidy(text) == expected
 
 
 class Args(BaseModel):
@@ -102,3 +114,16 @@ def test_tool_error_message_is_the_reply() -> None:
 
     router = make_router(make_intent("go", {"word": "x"}), handler=fail)
     assert router.respond("go") == "No network."
+
+
+@pytest.mark.parametrize(("keep_text", "expected"), [(True, "Milk, Eggs"), (False, "milk eggs")])
+def test_only_an_intent_with_keep_text_gets_capitals_and_commas(
+    keep_text: bool, expected: str
+) -> None:
+    intent = Intent(
+        "say",
+        re.compile(r"say (?P<word>.+)", re.IGNORECASE),
+        lambda match: {"word": match["word"]},
+        keep_text=keep_text,
+    )
+    assert make_router(intent).respond("Hey Jarvis, say Milk, Eggs, please.") == expected
