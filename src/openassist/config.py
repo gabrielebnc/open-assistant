@@ -1,0 +1,48 @@
+"""Typed configuration loaded from a TOML file."""
+
+import tomllib
+from pathlib import Path
+from typing import Any, Literal
+
+from pydantic import BaseModel, ConfigDict, Field
+
+DEFAULT_CONFIG_PATH = Path("~/.config/openassist/config.toml").expanduser()
+DEFAULT_DATA_DIR = Path("~/.local/share/openassist").expanduser()
+
+
+class _Section(BaseModel):
+    model_config = ConfigDict(extra="forbid", frozen=True)
+
+
+class LLMConfig(_Section):
+    base_url: str = "http://127.0.0.1:8642/v1"
+    model: str = "local"
+    temperature: float = 0.2
+    max_tokens: int = 300
+    timeout_seconds: float = 60.0
+    history_seconds: float = 300.0
+
+
+class SpeechConfig(_Section):
+    wake_word: Literal["hey_jarvis", "hey_mycroft", "okay_nabu", "alexa"] = "hey_jarvis"
+    wake_cutoff: float = Field(default=0.8, gt=0, lt=1)
+    stt_model: str = "base.en"
+    tts_voice: str = "en_US-ljspeech-medium"
+
+
+class Config(_Section):
+    data_dir: Path = DEFAULT_DATA_DIR
+    enabled_plugins: tuple[str, ...] = ("clock", "timers", "web_search")
+    llm: LLMConfig = LLMConfig()
+    speech: SpeechConfig = SpeechConfig()
+    plugin_settings: dict[str, dict[str, Any]] = Field(default_factory=dict)
+
+
+def load_config(path: Path | None = None) -> Config:
+    """Load `path`, or the default file. A missing default file means default settings."""
+    if path is None:
+        if not DEFAULT_CONFIG_PATH.exists():
+            return Config()
+        path = DEFAULT_CONFIG_PATH
+    with path.open("rb") as file:
+        return Config.model_validate(tomllib.load(file))

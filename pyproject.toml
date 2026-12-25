@@ -1,0 +1,52 @@
+[build-system]
+requires = ["hatchling"]
+build-backend = "hatchling.build"
+
+[project]
+name = "openassist"
+version = "0.1.0"
+description = "A local, open-source voice assistant"
+requires-python = ">=3.11"
+dependencies = ["ddgs>=9.16,<10", "httpx>=0.28,<1", "numpy>=2", "pydantic>=2.9,<3"]
+
+[project.optional-dependencies]
+voice = [
+    "piper-tts>=1.9.2,<2",
+    "pymicro-wakeword>=2.5,<3",
+    "pysilero-vad>=3.4,<4",
+    "pywhispercpp>=1.5.1,<2",
+    "sounddevice>=0.5.6,<1",
+]
+dev = ["mypy>=2.5", "pytest>=9", "ruff>=0.17"]
+
+[project.scripts]
+openassist = "openassist.cli:main"
+
+[project.entry-points."openassist.plugins"]
+clock = "openassist.plugins.clock:create_plugin"
+timers = "openassist.plugins.timers:create_plugin"
+web_search = "openassist.plugins.web_search:create_plugin"
+
+[tool.hatch.build.targets.wheel]
+packages = ["src/openassist"]
+
+[tool.ruff]
+line-length = 100
+
+[tool.ruff.lint]
+select = ["E", "F", "I", "UP", "B", "SIM"]
+
+[tool.mypy]
+strict = true
+python_version = "3.11"
+files = ["src", "tests"]
+
+[[tool.mypy.overrides]]
+module = ["ddgs.*", "piper_tts.*", "pymicro_wakeword.*", "pysilero_vad.*", "pywhispercpp.*", "sounddevice.*"]
+ignore_missing_imports = true
+follow_imports = "skip"
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+addopts = "-m 'not models'"
+markers = ["models: uses real speech models and may download them"]

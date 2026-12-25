@@ -1,0 +1,43 @@
+from pathlib import Path
+
+import pytest
+from pydantic import ValidationError
+
+import openassist.config
+from openassist.config import Config, load_config
+
+
+def test_missing_default_file_gives_defaults(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(openassist.config, "DEFAULT_CONFIG_PATH", tmp_path / "missing.toml")
+    assert load_config() == Config()
+
+
+def test_partial_file_overrides_only_its_keys(tmp_path: Path) -> None:
+    path = tmp_path / "config.toml"
+    path.write_text('[llm]\nmodel = "other"\n', encoding="utf-8")
+    config = load_config(path)
+    assert config.llm.model == "other"
+    assert config.llm.base_url == Config().llm.base_url
+    assert config.speech == Config().speech
+    assert config.enabled_plugins == Config().enabled_plugins
+
+
+def test_unknown_key_is_rejected(tmp_path: Path) -> None:
+    path = tmp_path / "config.toml"
+    path.write_text("unknown_key = 1\n", encoding="utf-8")
+    with pytest.raises(ValidationError):
+        load_config(path)
+
+
+def test_wake_cutoff_out_of_range_is_rejected(tmp_path: Path) -> None:
+    path = tmp_path / "config.toml"
+    path.write_text("[speech]\nwake_cutoff = 1.5\n", encoding="utf-8")
+    with pytest.raises(ValidationError):
+        load_config(path)
+
+
+def test_explicit_missing_path_raises(tmp_path: Path) -> None:
+    with pytest.raises(FileNotFoundError):
+        load_config(tmp_path / "missing.toml")
