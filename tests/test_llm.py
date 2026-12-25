@@ -1,0 +1,291 @@
+import json
+from collections.abc import Callable
+from datetime import date
+from typing import Any
+
+import httpx
+import pytest
+from pydantic import BaseModel
+
+from openassist.config import LLMConfig
+from openassist.contracts import LLMUnavailableError, Plugin, Tool, ToolError
+from openassist.llm.agent import SYSTEM_PROMPT, LLMAgent
+from openassist.llm.client import ChatClient
+from openassist.registry import ToolRegistry
+
+SYSTEM = {"role": "system", "content": f"{SYSTEM_PROMPT}\nToday is Friday, December 25, 2026."}
+Handler = Callable[[httpx.Request], httpx.Response]
+
+
+class EchoArgs(BaseModel):
+    text: str = "nothing"
+
+
+def echo(args: EchoArgs) -> str:
+    return f"echo {args.text}"
+
+
+def broken(args: EchoArgs) -> str:
+    raise ToolError("The search failed.")
+
+
+def long_text(args: EchoArgs) -> str:
+    return "x" * 5000
+
+
+def make_registry() -> ToolRegistry:
+    registry = ToolRegistry()
+    registry.add_plugin(
+        Plugin(
+            "fake",
+            (
+                Tool("echo", "Echo", EchoArgs, echo),
+                Tool("slow_echo", "Slow echo", EchoArgs, echo, slow=True),
+                Tool("broken", "Broken", EchoArgs, broken),
+                Tool("long", "Long", EchoArgs, long_text),
+            ),
+        )
+    )
+    return registry
+
+
+def says(content: str | None) -> dict[str, Any]:
+    return {"role": "assistant", "content": content}
+
+
+def tool_call(call_id: str, name: str, arguments: str = "{}") -> dict[str, Any]:
+    return {"id": call_id, "type": "function", "function": {"name": name, "arguments": arguments}}
+
+
+def asks(*calls: dict[str, Any]) -> dict[str, Any]:
+    return {"role": "assistant", "content": None, "tool_calls": list(calls)}
+
+
+def result(call_id: str, content: str) -> dict[str, Any]:
+    return {"role": "tool", "tool_call_id": call_id, "content": content}
+
+
+def user(content: str) -> dict[str, Any]:
+    return {"role": "user", "content": content}
+
+
+def ok(message: Any) -> httpx.Response:
+    return httpx.Response(200, json={"choices": [{"message": message}]})
+
+
+class Server:
+    """Replies with the queued messages or responses and records the request bodies."""
+
+    def __init__(self, *replies: dict[str, Any] | httpx.Response) -> None:
+        self.replies = list(replies)
+        self.requests: list[dict[str, Any]] = []
+
+    def __call__(self, request: httpx.Request) -> httpx.Response:
+        self.requests.append(json.loads(request.content))
+        reply = self.replies.pop(0)
+        return reply if isinstance(reply, httpx.Response) else ok(reply)
+
+
+class Clock:
+    def __init__(self) -> None:
+        self.now = 1000.0
+
+    def __call__(self) -> float:
+        return self.now
+
+
+def make_client(handler: Handler, config: LLMConfig | None = None) -> ChatClient:
+    return ChatClient(config or LLMConfig(), httpx.MockTransport(handler))
+
+
+def make_agent(
+    handler: Handler,
+    *,
+    on_slow_tool: Callable[[], None] = lambda: None,
+    clock: Callable[[], float] = lambda: 0.0,
+) -> LLMAgent:
+    return LLMAgent(
+        make_client(handler),
+        make_registry(),
+        on_slow_tool=on_slow_tool,
+        clock=clock,
+        today=lambda: date(2026, 12, 25),
+    )
+
+
+@pytest.mark.parametrize("base_url", ["http://host:1/v1", "http://host:1/v1/"])
+def test_client_request(base_url: str) -> None:
+    seen: list[httpx.Request] = []
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        seen.append(request)
+        return ok(says("hi"))
+
+    config = LLMConfig(base_url=base_url, model="m", temperature=0.5, max_tokens=7)
+    client = make_client(handler, config)
+    tools = [{"type": "function"}]
+    assert client.complete([user("a")], []) == says("hi")
+    client.complete([user("a")], tools)
+    client.complete([user("a")], tools, tool_choice="none")
+    client.close()
+
+    plain = {"model": "m", "messages": [user("a")], "temperature": 0.5, "max_tokens": 7}
+    assert [str(request.url) for request in seen] == ["http://host:1/v1/chat/completions"] * 3
+    assert [request.method for request in seen] == ["POST"] * 3
+    assert [json.loads(request.content) for request in seen] == [
+        plain,
+        {**plain, "tools": tools, "tool_choice": "auto"},
+        {**plain, "tools": tools, "tool_choice": "none"},
+    ]
+
+
+def refuse(request: httpx.Request) -> httpx.Response:
+    raise httpx.ConnectError("refused", request=request)
+
+
+@pytest.mark.parametrize(
+    "handler",
+    [
+        refuse,
+        lambda request: httpx.Response(500, json={"choices": [{"message": says("no")}]}),
+        lambda request: httpx.Response(200, text="not json"),
+        lambda request: httpx.Response(200, json=[]),
+        lambda request: httpx.Response(200, json={}),
+        lambda request: httpx.Response(200, json={"choices": []}),
+        lambda request: httpx.Response(200, json={"choices": [{}]}),
+        lambda request: ok("text"),
+        lambda request: ok({"content": 3}),
+        lambda request: ok({"tool_calls": "echo"}),
+        lambda request: ok(asks({"id": "1"})),
+        lambda request: ok(asks({"function": {"name": "echo", "arguments": ""}})),
+        lambda request: ok(asks({"id": "1", "function": {"name": "echo", "arguments": {}}})),
+    ],
+)
+def test_unusable_server(handler: Handler) -> None:
+    with pytest.raises(LLMUnavailableError):
+        make_agent(handler).respond("hello")
+
+
+def test_direct_answer() -> None:
+    server = Server(says("**Hello** there."))
+    assert make_agent(server).respond("hi") == "Hello there."
+    assert server.requests[0]["messages"] == [SYSTEM, user("hi")]
+    assert server.requests[0]["tools"] == make_registry().schemas()
+    assert server.requests[0]["tool_choice"] == "auto"
+
+
+@pytest.mark.parametrize("content", [None, "", "<think>hmm</think>"])
+def test_empty_answer(content: str | None) -> None:
+    agent = make_agent(Server(says(content)))
+    assert agent.respond("hi") == "Sorry, I don't have an answer for that."
+
+
+def test_one_tool_call() -> None:
+    request = asks(tool_call("c1", "echo", '{"text": "a"}'))
+    server = Server(request, says("Done."))
+    assert make_agent(server).respond("go") == "Done."
+    assert [body["messages"] for body in server.requests] == [
+        [SYSTEM, user("go")],
+        [SYSTEM, user("go"), request, result("c1", "echo a")],
+    ]
+
+
+def test_two_calls_in_one_reply() -> None:
+    request = asks(tool_call("c1", "echo", ""), tool_call("c2", "echo", '{"text": "b"}'))
+    server = Server(request, says("Done."))
+    make_agent(server).respond("go")
+    assert server.requests[1]["messages"][2:] == [
+        request,
+        result("c1", "echo nothing"),
+        result("c2", "echo b"),
+    ]
+
+
+@pytest.mark.parametrize("arguments", ["{", "[1]", '"text"', "null", " "])
+def test_invalid_arguments(arguments: str) -> None:
+    slow: list[str] = []
+    server = Server(asks(tool_call("c1", "slow_echo", arguments)), says("Done."))
+    make_agent(server, on_slow_tool=lambda: slow.append("x")).respond("go")
+    assert server.requests[1]["messages"][-1] == result(
+        "c1", "Error: the arguments were not valid JSON."
+    )
+    assert slow == []
+
+
+def test_tool_error() -> None:
+    server = Server(asks(tool_call("c1", "broken")), says("It failed."))
+    assert make_agent(server).respond("go") == "It failed."
+    assert server.requests[1]["messages"][-1] == result("c1", "Error: The search failed.")
+
+
+def test_tool_content_is_cut() -> None:
+    server = Server(asks(tool_call("c1", "long")), says("Done."))
+    make_agent(server).respond("go")
+    assert server.requests[1]["messages"][-1]["content"] == "x" * 4000
+
+
+def test_round_limit() -> None:
+    rounds = [asks(tool_call(f"c{index}", "echo")) for index in range(5)]
+    server = Server(*rounds)
+    assert make_agent(server).respond("go") == "Sorry, I don't have an answer for that."
+    assert [body["tool_choice"] for body in server.requests] == ["auto"] * 4 + ["none"]
+    sent = server.requests[-1]["messages"]
+    assert [message["role"] for message in sent[2:]] == ["assistant", "tool"] * 4
+
+
+def test_slow_tool_is_announced_once_per_request() -> None:
+    events: list[str] = []
+    server = Server(
+        asks(tool_call("c1", "echo")),
+        asks(tool_call("c2", "slow_echo")),
+        asks(tool_call("c3", "slow_echo")),
+        says("Done."),
+        asks(tool_call("c4", "slow_echo")),
+        says("Done."),
+    )
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        events.append("request")
+        return server(request)
+
+    agent = make_agent(handler, on_slow_tool=lambda: events.append("slow"))
+    agent.respond("go")
+    assert events == ["request", "request", "slow", "request", "request"]
+    events.clear()
+    agent.respond("again")
+    assert events == ["request", "slow", "request"]
+
+
+def test_history_is_kept_without_tool_messages_and_capped() -> None:
+    server = Server(asks(tool_call("c1", "echo")), *[says(f"*a{index}*") for index in range(6)])
+    agent = make_agent(server)
+    for index in range(6):
+        agent.respond(f"q{index}")
+    assert server.requests[2]["messages"] == [SYSTEM, user("q0"), says("a0"), user("q1")]
+    expected = [SYSTEM]
+    for index in range(1, 5):
+        expected += [user(f"q{index}"), says(f"a{index}")]
+    assert server.requests[-1]["messages"] == [*expected, user("q5")]
+
+
+def test_history_expires_after_the_last_reply() -> None:
+    clock = Clock()
+    server = Server(says("a0"), says("a1"), says("a2"))
+    agent = make_agent(server, clock=clock)
+    agent.respond("q0")
+    clock.now += 300.0
+    agent.respond("q1")
+    assert len(server.requests[1]["messages"]) == 4
+    clock.now += 300.1
+    agent.respond("q2")
+    assert server.requests[2]["messages"] == [SYSTEM, user("q2")]
+
+
+def test_failed_request_adds_nothing_to_history() -> None:
+    server = Server(says("a0"), asks(tool_call("c1", "echo")), httpx.Response(500), says("a2"))
+    agent = make_agent(server)
+    agent.respond("q0")
+    with pytest.raises(LLMUnavailableError):
+        agent.respond("q1")
+    agent.respond("q2")
+    assert server.requests[-1]["messages"] == [SYSTEM, user("q0"), says("a0"), user("q2")]
