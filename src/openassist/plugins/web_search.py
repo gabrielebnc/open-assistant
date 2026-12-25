@@ -128,5 +128,6 @@ def create_plugin(
         args_model=WebSearchArgs,
         handler=web_search,
         slow=True,
+        evidence=True,
     )
     return Plugin("web_search", (tool,), close=client.close)

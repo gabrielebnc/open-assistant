@@ -8,9 +8,10 @@ import pytest
 from pydantic import BaseModel
 
 from openassist.config import LLMConfig
-from openassist.contracts import LLMUnavailableError, Plugin, Tool, ToolError
-from openassist.llm.agent import REMINDER, SYSTEM_PROMPT, LLMAgent
+from openassist.contracts import Exchange, LLMUnavailableError, Plugin, Tool, ToolError
+from openassist.llm.agent import REMINDER, SYSTEM_PROMPT, UNCONFIRMED, LLMAgent
 from openassist.llm.client import ChatClient
+from openassist.llm.grounding import unsupported
 from openassist.registry import ToolRegistry
 
 SYSTEM = {"role": "system", "content": f"{SYSTEM_PROMPT}\nToday is Friday, December 25, 2026."}
@@ -41,6 +42,7 @@ def make_registry() -> ToolRegistry:
             (
                 Tool("echo", "Echo", EchoArgs, echo),
                 Tool("slow_echo", "Slow echo", EchoArgs, echo, slow=True),
+                Tool("source", "Source", EchoArgs, echo, evidence=True),
                 Tool("broken", "Broken", EchoArgs, broken),
                 Tool("long", "Long", EchoArgs, long_text),
             ),
@@ -324,3 +326,79 @@ def test_failed_request_adds_nothing_to_history() -> None:
         agent.respond("q1")
     agent.respond("q2")
     assert server.requests[-1]["messages"] == [SYSTEM, user("q0"), says("a0"), asked("q2")]
+
+
+TOKYO = Exchange("Time in Tokyo?", "get_time_in_place", {"timezone": "Asia/Tokyo"}, "It's 3 AM.")
+
+
+def test_exchange_of_another_tier_is_remembered() -> None:
+    server = Server(says("a0"))
+    agent = make_agent(server)
+    agent.remember(TOKYO)
+    agent.remember(TOKYO)
+    agent.respond("And in London?")
+    first, second = (
+        [
+            user("Time in Tokyo?"),
+            asks(tool_call(f"earlier_{number}", "get_time_in_place", '{"timezone": "Asia/Tokyo"}')),
+            result(f"earlier_{number}", "It's 3 AM."),
+            says("It's 3 AM."),
+        ]
+        for number in (1, 2)
+    )
+    assert server.requests[0]["messages"] == [SYSTEM, *first, *second, asked("And in London?")]
+
+
+def test_remembered_exchanges_expire() -> None:
+    clock = Clock()
+    server = Server(says("a0"), says("a1"))
+    agent = make_agent(server, clock=clock)
+    agent.respond("q0")
+    clock.now += 300.1
+    agent.remember(TOKYO)
+    clock.now += 300.0
+    agent.respond("q1")
+    assert len(server.requests[1]["messages"]) == 6
+    assert server.requests[1]["messages"][1] == user("Time in Tokyo?")
+
+
+@pytest.mark.parametrize(
+    ("tool", "answer", "confirmed"),
+    [
+        ("source", "Meloni is 49.", True),
+        ("source", "It was Mario Draghi.", False),
+        ("source", "She is 47.", False),
+        ("source", "I could not find it.", True),
+        ("echo", "It was Mario Draghi.", True),
+    ],
+)
+def test_answer_that_the_results_do_not_contain(tool: str, answer: str, confirmed: bool) -> None:
+    arguments = '{"text": "Giorgia Meloni, 49"}'
+    server = Server(asks(tool_call("c1", tool, arguments)), says(answer), says("Bye."))
+    agent = make_agent(server)
+    expected = answer if confirmed else f"{UNCONFIRMED} {answer}"
+    assert agent.respond("Who?") == expected
+    agent.respond("Bye")
+    assert server.requests[2]["messages"][4] == says(expected)
+
+
+def test_answer_after_a_failed_search_is_unconfirmed() -> None:
+    broken_source = Tool("source", "Source", EchoArgs, broken, evidence=True)
+    registry = ToolRegistry()
+    registry.add_plugin(Plugin("fake", (broken_source,)))
+    server = Server(asks(tool_call("c1", "source")), says("The capital is Canberra."))
+    agent = LLMAgent(make_client(server), registry)
+    assert agent.respond("Capital?") == f"{UNCONFIRMED} The capital is Canberra."
+
+
+@pytest.mark.parametrize(
+    ("answer", "sources", "missing"),
+    [
+        ("The Tower's height is 8,848.86 m.", "tower: 8848.86 metres", []),
+        ("François Hollande led France.", "Francois HOLLANDE, France", []),
+        ("Before Macron it was George VI, in 1936.", "Macron", ["George", "VI", "1936"]),
+        ("However, they won 4-2.", "4 to 2", []),
+    ],
+)
+def test_unsupported(answer: str, sources: str, missing: list[str]) -> None:
+    assert unsupported(answer, sources) == missing

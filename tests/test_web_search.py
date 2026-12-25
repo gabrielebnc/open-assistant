@@ -78,6 +78,7 @@ def test_tool_declaration() -> None:
     (tool,) = plugin.tools
     assert tool.name == "web_search"
     assert tool.slow
+    assert tool.evidence
     assert tool.description == (
         "Search the web. Use for weather, news, sports, prices, people, places, events "
         "and any other factual question."
