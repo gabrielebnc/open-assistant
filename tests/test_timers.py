@@ -361,12 +361,42 @@ def test_create_plugin() -> None:
         ("set_timer", "one timer for 5 minutes and one for 10 minutes", None),
         ("set_timer", "5 minutes and then tell me a joke", None),
         ("set_timer", "don't set a timer for 5 minutes", None),
+        ("set_timer", "put 8 minutes on the clock", (0, 8, 0, "")),
+        ("set_timer", "can we do a 20 second timer", (0, 0, 20, "")),
+        ("set_timer", "give me a 5 minute recipe", None),
+        ("set_timer", "make it 5 minutes longer", None),
+        ("set_timer", "add 5 minutes", None),
+        ("set_timer", "give me 5 minutes", None),
+        ("set_timer", "is 10 minutes enough for pasta", None),
+        ("set_timer", "how do i set a timer for 5 minutes", None),
+        ("set_timer", "i already set a timer for 5 minutes", None),
+        ("set_timer", "remind me about the meeting in 20 minutes", None),
         ("cancel_timer", "forget the timer", {"label": ""}),
         ("cancel_timer", "kill the pasta timer", {"label": "pasta"}),
         ("cancel_timer", "get rid of all my timers", {"all_timers": True}),
         ("cancel_timer", "remove every timer", {"all_timers": True}),
         ("cancel_timer", "drop the 10 minute timer", None),
+        ("cancel_timer", "drop the ten minute timer", None),
+        ("cancel_timer", "drop the green tea timer", None),
+        ("cancel_timer", "kill the last timer", None),
+        ("cancel_timer", "turn the timer off", {"label": ""}),
+        ("cancel_timer", "turn off the timer for the pasta", {"label": "pasta"}),
+        ("cancel_timer", "i don't need that timer any more", {"label": ""}),
+        ("cancel_timer", "never mind the timer", {"label": ""}),
         ("cancel_timer", "please don't cancel the timer", None),
+        ("cancel_timer", "don't turn off the timer", None),
+        ("cancel_timer", "don't you dare stop the timer", None),
+        ("cancel_timer", "i don't want you to stop the timer", None),
+        ("cancel_timer", "never cancel my timers", None),
+        ("cancel_timer", "cancel all timers except the pasta timer", None),
+        ("cancel_timer", "cancel all timers but the pasta one", None),
+        ("cancel_timer", "cancel all but the pasta timer", None),
+        ("cancel_timer", "kill all my pasta timers", None),
+        ("cancel_timer", "turn off the timer when it rings", None),
+        ("cancel_timer", "delete the timer app", None),
+        ("cancel_timer", "reset the timer", None),
+        ("cancel_timer", "mute my timers", None),
+        ("cancel_timer", "should i cancel the timer", None),
         ("cancel_timer", "forget it", None),
         ("list_timers", "check the timer", {}),
         ("list_timers", "how much longer", None),
@@ -384,19 +414,20 @@ def test_time_left_is_about_a_running_timer(harness: Harness) -> None:
     examples = {item.tool: item for item in harness.registry.examples}
     harness.say("set a timer for 10 minutes")
     assert examples["list_timers"].build_args("how much longer") == {}
+    assert examples["list_timers"].build_args("how long was the timer") is None
 
 
 @pytest.mark.parametrize(
     ("text", "expected"),
     [
-        ("give me ten minutes on the clock", (600, "give me on the clock")),
-        ("1 hour 30 minutes", (5400, "")),
-        ("wait an hour and a half please", (5400, "wait please")),
+        ("give me ten minutes on the clock", (600, "give me", "on the clock")),
+        ("1 hour 30 minutes", (5400, "", "")),
+        ("wait an hour and a half please", (5400, "wait", "please")),
         ("tell me a story", None),
         ("a minute ago you said 5 minutes", None),
     ],
 )
-def test_split_duration(text: str, expected: tuple[int, str] | None) -> None:
+def test_split_duration(text: str, expected: tuple[int, str, str] | None) -> None:
     assert split_duration(text) == expected
 
 

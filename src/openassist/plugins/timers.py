@@ -291,9 +291,34 @@ _CANCEL_EXAMPLES = (
     "i changed my mind about the timer",
     "abort the timer",
 )
-_NEGATED = re.compile(r"\b(?:don't|do not|never) (?:set|start|cancel|stop|clear|delete|remove)\b")
+# "I don't need the timer" and "never mind the timer" do ask to cancel it.
+_NEGATED = re.compile(
+    r"\b(?:don't|do not|never)\b(?! mind\b| (?:need|want) (?:the|my|that|this|a|any)\b)"
+)
+# Questions about a timer, and remarks. They must not start or cancel one.
+_NOT_A_COMMAND = re.compile(
+    r"^(?:am|are|can i|did|do|does|has|have|how|is|should|was|were|what|when|who|why)\b"
+    r"|^i (?:already|have|had|just|set)\b|^see you\b"
+)
 # What follows is a task or a second request, which only the LLM can put into words.
-_MORE_THAN_A_TIMER = re.compile(r"\b(?:and|then|to|at|every)\b|\d")
+_MORE_THAN_A_TIMER = re.compile(r"\b(?:and|then|to|at|every|about|more|extra|longer|shorter)\b|\d")
+# After "5 minute" these words still ask for a timer. Others do not, as in "a 5 minute recipe".
+_AFTER_DURATION = re.compile(
+    r"(?:on the clock|for me|from now|(?:have|has) (?:passed|gone by)|(?:are|is) (?:up|over))?"
+)
+_TOO_VAGUE = frozenset({"add", "give me", "i need", "make it"})
+# The only forms that cancel. A longer request may hold a condition or an exception.
+_CANCEL_ALL = re.compile(
+    r".*\b(?:all|both|every|my|the|these|those)(?: of)?(?: my| the| these| those)? timers?"
+)
+_CANCEL_ONE = re.compile(
+    r".*\b(?:the|my|that|this|a|an)(?: (?P<name>[a-z]+))? timer"
+    r"(?: off| any ?more| for (?:the|my) (?P<purpose>[a-z]+))?"
+)
+_NOT_A_CANCELLATION = re.compile(
+    r"\b(?:and|besides|but|except|from|keep|not|or|other|unless|without"
+    r"|change|mute|pause|rename|reset|restart|resume|silence)\b|\d"
+)
 _NAMED_TIMER = re.compile(
     r"\b(?:the|my|an?) (?P<before>[a-z]+) timer\b|\bfor (?:the|my) (?P<after>[a-z]+)$"
 )
@@ -309,23 +334,34 @@ def _named_label(utterance: str) -> str:
 
 def _set_from_words(utterance: str) -> Mapping[str, Any] | None:
     found = split_duration(utterance)
-    if found is None or _NEGATED.search(utterance):
+    if found is None or _NEGATED.search(utterance) or _NOT_A_COMMAND.search(utterance):
         return None
-    total, rest = found
+    total, before, after = found
+    rest = f"{before} {after}".strip()
     if _MORE_THAN_A_TIMER.search(rest):
+        return None
+    if "timer" not in rest and (
+        not _AFTER_DURATION.fullmatch(after) or (not after and before in _TOO_VAGUE)
+    ):
         return None
     minutes, seconds = divmod(total, 60)
     return {"hours": 0, "minutes": minutes, "seconds": seconds, "label": _named_label(rest)}
 
 
 def _cancel_from_words(utterance: str) -> Mapping[str, Any] | None:
-    if "timer" not in utterance or _NEGATED.search(utterance):
+    if any(
+        pattern.search(utterance) for pattern in (_NEGATED, _NOT_A_COMMAND, _NOT_A_CANCELLATION)
+    ):
         return None
-    if re.search(r"\btimers\b|\b(?:all|every|both)\b", utterance):
-        return {"all_timers": True}
-    if re.search(r"\d|\band\b", utterance):
+    if re.search(r"\btimers\b|\b(?:all|both|every)\b", utterance):
+        return {"all_timers": True} if _CANCEL_ALL.fullmatch(utterance) else None
+    match = _CANCEL_ONE.fullmatch(utterance)
+    if match is None:
         return None
-    return {"label": _named_label(utterance)}
+    label = match["name"] or match["purpose"] or ""
+    if not _is_name(label):
+        return None
+    return {"label": "" if label in _NOT_A_NAME else label}
 
 
 def _intents() -> tuple[Intent, ...]:
@@ -349,6 +385,8 @@ def _intents() -> tuple[Intent, ...]:
 def build_plugin(service: TimerService) -> Plugin:
     def list_args(utterance: str) -> Mapping[str, Any] | None:
         """Without the word, "how much longer?" is only about a timer when one is running."""
+        if re.search(r"\b(?:been|did|was)\b", utterance):  # about the past, which is not kept
+            return None
         return {} if "timer" in utterance or service.is_running() else None
 
     return Plugin(

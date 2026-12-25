@@ -187,6 +187,18 @@ FOR_THE_LLM = (
     "Is there any time left to file my taxes?",
     "Alert me in 45 minutes to take the bread out",
     "Remind me in 20 minutes to call Marco",
+    "What time is it there?",
+    "Don't turn off the timer",
+    "Please don't kill the timer",
+    "Cancel all timers except the pasta timer",
+    "Get rid of all timers but the pasta one",
+    "Get rid of the ten minute timer",
+    "Reset the timer",
+    "Give me a 5 minute recipe",
+    "Make it 5 minutes longer",
+    "How do I set a timer for 5 minutes?",
+    "Remind me about the meeting in 20 minutes",
+    "Is today a holiday?",
 )
 
 

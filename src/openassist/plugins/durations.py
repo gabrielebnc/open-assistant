@@ -68,8 +68,8 @@ def parse_duration(text: str) -> int | None:
     return round(total) or None
 
 
-def split_duration(text: str) -> tuple[int, str] | None:
-    """Return the seconds in the only duration inside a sentence, and the words around it.
+def split_duration(text: str) -> tuple[int, str, str] | None:
+    """Return the seconds in the only duration inside a sentence, and the words before and after.
 
     None means that the sentence holds no duration, or several.
     """
@@ -82,7 +82,7 @@ def split_duration(text: str) -> tuple[int, str] | None:
     seconds = parse_duration(text[start:end].removesuffix(" ").removesuffix(" and"))
     if seconds is None:
         return None
-    return seconds, " ".join(f"{text[:start]} {text[end:]}".split())
+    return seconds, text[:start].strip(), text[end:].strip()
 
 
 def format_duration(seconds: int) -> str:

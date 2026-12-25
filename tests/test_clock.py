@@ -85,8 +85,13 @@ def test_time_in_a_city(registry: ToolRegistry, phrase: str, place: str) -> None
     ("utterance", "arguments"),
     [
         ("got the time", {}),
+        ("check the time for me", {}),
         ("what month are we in", {}),
         ("time over in rome", None),
+        ("what time is it there", None),
+        ("what time was it an hour ago", None),
+        ("is today a holiday", None),
+        ("do i have time", None),
         ("what will the date be tomorrow", None),
     ],
 )

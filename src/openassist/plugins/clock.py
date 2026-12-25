@@ -69,9 +69,10 @@ _DATE_EXAMPLES = (
     "is today tuesday",
     "what's the date and the day",
 )
-# Words that ask for the time or date of something else, such as "in Rome" or "tomorrow".
+# Words that ask for something else than the time or date here and now, such as "in Rome".
 _NOT_NOW = re.compile(
-    r"\b(?:tomorrow|yesterday|next|last)\b|\b(?:in|at|for|until|when|after|before) \w"
+    r"\b(?:tomorrow|yesterday|next|last|ago|was|will|there|holiday|century)\b"
+    r"|\b(?:in|at|for|until|when|after|before) (?!me\b)\w|\b(?:have time|on today)$"
 )
 _CONTINENTS = frozenset(
     {"Africa", "America", "Asia", "Atlantic", "Australia", "Europe", "Indian", "Pacific"}
