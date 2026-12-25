@@ -15,11 +15,13 @@ You need macOS, Python 3.11 or newer, and Homebrew.
 ```sh
 python3.12 -m venv .venv
 source .venv/bin/activate
-pip install -e '.[voice,dev]'
+pip install -e '.[voice,window,dev]'
 brew install llama.cpp
 ```
 
-The `voice` extra installs the speech libraries. Without it, text mode still works.
+The `voice` extra installs the speech libraries. Without it, text mode still works. The `window` extra
+installs Qt (PySide6, about 350 MB, LGPL). It is only needed for the display window. After an update,
+run the `pip install` command again.
 
 ## Start
 
@@ -72,6 +74,41 @@ printf 'what time is it\nset a timer for 10 minutes\nhow long is left\n' | opena
 
 This works with no language model running.
 
+## Display
+
+The display shows the panels of the assistant in a window. On this Mac, the window has five panels:
+Time, Timers, Shopping, To-do and Conversation. The Conversation panel shows what was heard and
+answered, which helps to see recognition mistakes.
+
+To open the window with the assistant, add `--display`:
+
+```sh
+openassist run --display
+openassist text --display
+```
+
+To have the window open every time, set this in the configuration file:
+
+```toml
+[display]
+mode = "window"
+```
+
+With `mode = "serve"`, the assistant offers the panels to programs on this computer only. Then start
+the window in another terminal:
+
+```sh
+openassist display
+```
+
+Drag a panel by its title to move it, float it or stack it with other panels. Close a panel with its
+close button. The menu "Panels", in the menu bar at the top of the screen, brings closed panels back.
+The layout is saved, so it is the same after a restart.
+
+A display for another device can use the same protocol. The protocol is described in
+`docs/display-protocol.md`. The assistant accepts only programs on this computer for now, so another
+device needs a password or key first, which does not exist yet.
+
 ## What works without the language model
 
 These requests are answered in a few milliseconds:
@@ -80,6 +117,9 @@ These requests are answered in a few milliseconds:
   today".
 - Timers, for example "set a timer for 10 minutes for the pasta", "how long is left" and
   "cancel all timers".
+- Lists, for example "add milk and eggs to the shopping list", "what's on my to-do list" and "tick milk
+  off the shopping list". Items are never deleted by voice. "Remove milk from the shopping list" only
+  ticks milk off. The button "Remove ticked items" in the display window deletes the ticked items.
 
 Common wordings are matched by phrases. Other wordings, such as "got the time?" or "wake me up in half
 an hour", are recognized by the light model, which runs inside openassist and needs about 100 MB of
@@ -120,7 +160,7 @@ microphone -> wake word -> recorder (VAD) -> speech to text
                                            |     |     |
                                             ToolRegistry
                                               |
-                              plugins: clock, timers, web_search, ...
+                              plugins: clock, timers, lists, web_search, ...
                                                  |
 speaker <- text to speech <- reply / timer announcement
 ```
@@ -134,6 +174,10 @@ speaker <- text to speech <- reply / timer announcement
 - All tiers call tools through one `ToolRegistry`, so each tool is written once.
 - The first two tiers report their answers to `LLMAgent`, so that "and in London?" works after them.
 - Plugins are found through the Python entry point group `openassist.plugins`.
+- `DisplayServer` offers the panels of the plugins and the conversation on `127.0.0.1`, as JSON over
+  HTTP. See `docs/display-protocol.md`.
+- `window/` is the display for this Mac, made with Qt. It imports nothing else from openassist, so
+  another display can replace it.
 
 ## Writing a plugin
 
@@ -213,6 +257,12 @@ Rules for plugins:
   language model holds names or numbers that are not in the result, the assistant says so.
 - Plugin settings come from `[plugin_settings.<name>]` in the configuration file.
 
+A plugin can also show information in the display. It passes `panels=(Panel(...),)` to `Plugin`. The
+panel's `kind` must be one that the display already knows: `clock`, `list`, `timers` or `conversation`.
+Put the plugin's files in `context.data_dir`, a folder for the plugin's own data, which may not exist
+yet. To keep capitals and commas in what the user said, pass `keep_text=True` to `Intent`, for example
+`Intent(..., keep_text=True)`. Other intents get the text in lower case without punctuation.
+
 ## Using Ollama instead of llama-server
 
 Any server that speaks the OpenAI chat protocol works. To use Ollama, start it and pull a model that
@@ -253,7 +303,11 @@ If the SearXNG request fails, the assistant falls back to `ddgs`.
 - Answers from web search can be wrong. The small language model only sees short extracts of the
   pages. The assistant says "I could not confirm this" when an answer holds names or numbers that are
   not in the extracts, but it cannot notice a wrong choice among those that are.
-- Timers are lost when the program stops.
+- Timers are lost when the program stops. The conversation shown in the display is kept in memory
+  only.
+- The lists are stored unencrypted in `lists.db` in the data folder, `~/.local/share/openassist` by
+  default.
+- While a display is served, other user accounts on this computer could read the panels.
 - The assistant cannot be interrupted while it is speaking. It does not listen while it speaks or
   thinks.
 - Only English is supported.
