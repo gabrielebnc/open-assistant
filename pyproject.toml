@@ -7,7 +7,7 @@ name = "openassist"
 version = "0.1.0"
 description = "A local, open-source voice assistant"
 requires-python = ">=3.11"
-dependencies = ["ddgs>=9.16,<10", "httpx>=0.28,<1", "numpy>=2", "pydantic>=2.9,<3"]
+dependencies = ["ddgs>=9.16,<10", "httpx>=0.28,<1", "numpy>=2", "onnxruntime>=1.20,<2", "pydantic>=2.9,<3"]
 
 [project.optional-dependencies]
 voice = [
@@ -43,7 +43,7 @@ python_version = "3.11"
 files = ["src", "tests"]
 
 [[tool.mypy.overrides]]
-module = ["ddgs.*", "piper_tts.*", "pymicro_wakeword.*", "pysilero_vad.*", "pywhispercpp.*", "sounddevice.*"]
+module = ["ddgs.*", "onnxruntime.*", "piper_tts.*", "pymicro_wakeword.*", "pysilero_vad.*", "pywhispercpp.*", "sounddevice.*"]
 ignore_missing_imports = true
 follow_imports = "skip"
 
