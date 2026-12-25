@@ -52,6 +52,12 @@ class CancelTimerArgs(BaseModel):
     all_timers: bool = False
 
 
+def _label_key(label: str) -> str:
+    """Reduce a label to the form in which two labels are compared."""
+    words = " ".join(re.split(r"[\s_-]+", label.casefold())).strip()
+    return re.sub(r"^(?:the|my|an?) |(?<!\S)timer$", "", words).strip()
+
+
 def _capitalize(text: str) -> str:
     return text[:1].upper() + text[1:]
 
@@ -103,20 +109,16 @@ class TimerService:
         return " ".join(sentences)
 
     def cancel_timer(self, args: CancelTimerArgs) -> str:
-        label = args.label.strip()
+        label = _label_key(args.label)
         with self._lock:
             if not self._running:
                 return "You have no timers running."
             if args.all_timers:
                 self._cancel_all()
                 return "All timers cancelled."
-            matches = [
-                (key, timer)
-                for key, timer in self._running.items()
-                if not label or timer.label.casefold() == label.casefold()
-            ]
+            matches = self._find(label)
             if not matches:
-                return f"I can't find a {label} timer."
+                return f"I can't find the {label} timer."
             if not label and len(matches) > 1:
                 return (
                     f"You have {len(matches)} timers running. "
@@ -126,6 +128,27 @@ class TimerService:
             timer.handle.cancel()
             del self._running[key]
         return f"{_capitalize(timer.label)} timer cancelled." if timer.label else "Timer cancelled."
+
+    def _find(self, label: str) -> list[tuple[int, _Running]]:
+        """The timers meant by a label key: by name, else by duration, else by part of the name.
+
+        An empty label means every timer. The caller holds the lock.
+        """
+        running = list(self._running.items())
+        if not label:
+            return running
+        seconds = parse_duration(label)
+        words = set(label.split())
+        tests: tuple[Callable[[_Running], bool], ...] = (
+            lambda timer: _label_key(timer.label) == label,
+            lambda timer: timer.seconds == seconds,
+            lambda timer: words <= set(_label_key(timer.label).split()),
+        )
+        for test in tests:
+            matches = [(key, timer) for key, timer in running if test(timer)]
+            if matches:
+                return matches
+        return []
 
     def close(self) -> None:
         with self._lock:
@@ -148,20 +171,33 @@ class TimerService:
             self._announce(f"Your timer for {format_duration(timer.seconds)} is done.")
 
 
+def _is_name(label: str) -> bool:
+    """Whether a label names one timer, rather than holding a second request or a position."""
+    return _NOT_IN_A_NAME.isdisjoint(label.split())
+
+
 def _set_args(match: re.Match[str]) -> Mapping[str, Any] | None:
     total = parse_duration(match["duration"])
-    if total is None:
+    label = match.groupdict().get("label") or ""
+    if total is None or not _is_name(label):
         return None
     hours, rest = divmod(total, 3600)
     minutes, seconds = divmod(rest, 60)
-    label = match.groupdict().get("label") or ""
     return {"hours": hours, "minutes": minutes, "seconds": seconds, "label": label}
 
 
+def _cancel_args(match: re.Match[str]) -> Mapping[str, Any] | None:
+    return {"label": match["label"]} if _is_name(match["label"]) else None
+
+
+_NOT_IN_A_NAME = frozenset(
+    {"all", "and", "both", "every", "first", "last", "next", "or", "other", "second"}
+)
 _DURATION = r"(?P<duration>.+?)"
 _LABEL = r"(?P<label>[a-z][a-z ]*?)"
-_SET = r"(?:set|start|create)(?: me)?(?: an?| the)?"
+_SET = r"(?:set|start|create)(?: me)?(?: a new| another| an?| the| my)?"
 _CANCEL = r"(?:cancel|stop|clear|delete)"
+_WHICH = r"(?: an?| the| my| this| that)?"
 
 _SET_PHRASES = (
     rf"{_SET} timer (?:for|of) {_DURATION}(?: for (?:the |my )?{_LABEL})?",
@@ -182,14 +218,14 @@ def _intents() -> tuple[Intent, ...]:
         *(Intent("list_timers", re.compile(phrase), lambda match: {}) for phrase in _LIST_PHRASES),
         Intent(
             "cancel_timer",
-            re.compile(rf"{_CANCEL} all(?: of)?(?: my| the)? timers"),
+            re.compile(rf"{_CANCEL}(?: all(?: of)?)?(?: my| the)? timers"),
             lambda match: {"all_timers": True},
         ),
-        Intent("cancel_timer", re.compile(rf"{_CANCEL}(?: my| the)? timer"), lambda match: {}),
+        Intent("cancel_timer", re.compile(rf"{_CANCEL}{_WHICH} timer"), lambda match: {}),
         Intent(
             "cancel_timer",
-            re.compile(rf"{_CANCEL}(?: my| the)? {_LABEL} timer"),
-            lambda match: {"label": match["label"]},
+            re.compile(rf"{_CANCEL}{_WHICH} (?P<label>[a-z0-9][a-z0-9 .]*?) timer"),
+            _cancel_args,
         ),
     )
 

@@ -188,9 +188,103 @@ def test_cancel_by_label(harness: Harness) -> None:
     assert harness.say("cancel the timer") == (
         "You have 3 timers running. Tell me which one to cancel, or say cancel all timers."
     )
-    assert harness.say("delete the egg timer") == "I can't find a egg timer."
+    assert harness.say("delete the egg timer") == "I can't find the egg timer."
     assert harness.registry.call("cancel_timer", {"label": "PASTA"}) == "Pasta timer cancelled."
     assert [timer.cancelled for timer in harness.timers] == [False, True, False]
+
+
+@pytest.mark.parametrize(
+    "phrase",
+    [
+        "cancel the ten minute timer",
+        "Cancel the 10-minute timer.",
+        "cancel a timer",
+        "cancel this timer",
+    ],
+)
+def test_cancel_phrases_for_one_timer(harness: Harness, phrase: str) -> None:
+    harness.say("set a timer for 10 minutes")
+    assert harness.say(phrase) == "Timer cancelled."
+    [timer] = harness.timers
+    assert timer.cancelled
+
+
+@pytest.mark.parametrize("phrase", ["cancel my timers", "cancel the timers"])
+def test_cancel_plural_phrases(harness: Harness, phrase: str) -> None:
+    harness.say("set a timer for 10 minutes")
+    assert harness.say(phrase) == "All timers cancelled."
+    [timer] = harness.timers
+    assert timer.cancelled
+
+
+@pytest.mark.parametrize(
+    "phrase",
+    ["cancel the first timer", "cancel every timer", "stop the music and set a timer"],
+)
+def test_cancel_phrases_for_the_llm(harness: Harness, phrase: str) -> None:
+    harness.say("set a timer for 10 minutes")
+    assert harness.say(phrase) is None
+    [timer] = harness.timers
+    assert not timer.cancelled
+
+
+@pytest.mark.parametrize(
+    ("phrase", "reply"),
+    [
+        ("set another timer for 5 minutes", "Timer set for 5 minutes."),
+        ("set a new timer for 5 minutes", "Timer set for 5 minutes."),
+        ("set my pasta timer for 5 minutes", "Pasta timer set for 5 minutes."),
+    ],
+)
+def test_more_set_phrases(harness: Harness, phrase: str, reply: str) -> None:
+    assert harness.say(phrase) == reply
+    [timer] = harness.timers
+    assert timer.interval == 300
+
+
+@pytest.mark.parametrize(
+    "phrase",
+    [
+        "set a timer for 10 minutes for tea and tell me a joke",
+        "set a second timer for 5 minutes",
+    ],
+)
+def test_set_phrases_that_are_not_a_name(harness: Harness, phrase: str) -> None:
+    assert harness.say(phrase) is None
+    assert harness.timers == []
+
+
+@pytest.mark.parametrize(
+    ("label", "cancelled"),
+    [
+        ("5-minute timer", [True, False]),
+        ("oven", [True, False]),
+        ("10 minute", [False, True]),
+    ],
+)
+def test_cancel_by_duration_or_part_of_the_name(
+    harness: Harness, label: str, cancelled: list[bool]
+) -> None:
+    harness.registry.call(
+        "set_timer", {"hours": 0, "minutes": 5, "seconds": 0, "label": "check oven"}
+    )
+    harness.say("set a timer for 10 minutes")
+    harness.registry.call("cancel_timer", {"label": label})
+    assert [timer.cancelled for timer in harness.timers] == cancelled
+
+
+def test_cancel_prefers_the_name_to_the_duration(harness: Harness) -> None:
+    harness.say("set a timer for 5 minutes")
+    harness.registry.call(
+        "set_timer", {"hours": 0, "minutes": 10, "seconds": 0, "label": "5 minute"}
+    )
+    harness.registry.call("cancel_timer", {"label": "5 minute"})
+    assert [timer.cancelled for timer in harness.timers] == [False, True]
+
+
+def test_cancel_the_timer_from_the_llm(harness: Harness) -> None:
+    harness.say("set a timer for 5 minutes")
+    assert harness.registry.call("cancel_timer", {"label": "the timer"}) == "Timer cancelled."
 
 
 @pytest.mark.parametrize("phrase", ["cancel all timers", "stop all of my timers"])
