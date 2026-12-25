@@ -18,7 +18,7 @@ from openassist.registry import load_plugins
 from openassist.speech.microphone import MicrophoneSource
 from openassist.speech.player import SpeakerPlayer, tone
 from openassist.speech.recorder import UtteranceRecorder
-from openassist.speech.stt import WhisperTranscriber
+from openassist.speech.stt import WhisperTranscriber, whisper_model_path
 from openassist.speech.tts import PiperSynthesizer
 from openassist.speech.vad import SileroVad
 from openassist.speech.wake import MicroWakeWordDetector
@@ -77,6 +77,12 @@ def _config_error(message: str) -> int:
     return 2
 
 
+def _speech_error(error: Exception) -> int:
+    logger.debug("Could not load the speech models", exc_info=error)
+    print(f"Could not load the speech models: {error}", file=sys.stderr)
+    return 1
+
+
 def _show(line: str) -> None:
     print(line, flush=True)
 
@@ -115,7 +121,7 @@ def _voices_dir(config: Config) -> Path:
 
 
 def _whisper_file(config: Config) -> Path:
-    return _whisper_dir(config) / f"ggml-{config.speech.stt_model}.bin"
+    return whisper_model_path(config.speech.stt_model, _whisper_dir(config))
 
 
 def _voice_files(config: Config) -> tuple[Path, Path]:
@@ -143,18 +149,21 @@ def _run_voice(config: Config) -> int:
     def respond(text: str) -> str:
         return app.assistant.handle(text)  # `app` is built below, because it needs the loop
 
-    loop = VoiceLoop(
-        source=source,
-        wake=MicroWakeWordDetector(speech.wake_word, speech.wake_cutoff),
-        recorder=UtteranceRecorder(SileroVad()),
-        transcriber=WhisperTranscriber(speech.stt_model, _whisper_dir(config)),
-        synthesizer=PiperSynthesizer(speech.tts_voice, _voices_dir(config)),
-        player=SpeakerPlayer(),
-        respond=respond,
-        heard_chime=tone([880]),
-        alert_chime=tone([660, 880, 660, 880]),
-        on_status=_show,
-    )
+    try:
+        loop = VoiceLoop(
+            source=source,
+            wake=MicroWakeWordDetector(speech.wake_word, speech.wake_cutoff),
+            recorder=UtteranceRecorder(SileroVad()),
+            transcriber=WhisperTranscriber(speech.stt_model, _whisper_dir(config)),
+            synthesizer=PiperSynthesizer(speech.tts_voice, _voices_dir(config)),
+            player=SpeakerPlayer(),
+            respond=respond,
+            heard_chime=tone([880]),
+            alert_chime=tone([660, 880, 660, 880]),
+            on_status=_show,
+        )
+    except (OSError, ValueError) as error:
+        return _speech_error(error)
     try:
         app = build_app(
             config, announce=loop.announce, on_slow_tool=lambda: loop.say(_SLOW_TOOL_NOTICE)
@@ -175,6 +184,8 @@ def _setup(config: Config) -> int:
         logger.debug("Could not import a voice library", exc_info=True)
         print(_VOICE_MISSING, file=sys.stderr)
         return 2
+    except (OSError, ValueError) as error:
+        return _speech_error(error)
     _show(f"Speech to text model: {_whisper_file(config)}")
     for path in _voice_files(config):
         _show(f"Voice: {path}")
@@ -231,7 +242,7 @@ def _check_plugins(config: Config) -> bool:
 def _check_server(config: Config) -> bool:
     try:
         url = f"{config.llm.base_url.rstrip('/')}/models"
-        httpx.get(url, timeout=_SERVER_TIMEOUT).raise_for_status()
+        httpx.get(url, timeout=_SERVER_TIMEOUT, trust_env=False).raise_for_status()
     except (httpx.HTTPError, httpx.InvalidURL):
         logger.debug("The LLM server did not answer", exc_info=True)
         return False

@@ -1,4 +1,6 @@
+import re
 import sys
+from collections.abc import Callable
 from dataclasses import dataclass, field
 from pathlib import Path
 from types import ModuleType
@@ -30,6 +32,16 @@ class WhisperLog:
     segments: list[Segment] = field(default_factory=list)
     init: list[tuple[str, dict[str, Any]]] = field(default_factory=list)
     audio: list[np.ndarray] = field(default_factory=list)
+    downloads: list[tuple[str, str]] = field(default_factory=list)
+    download: Callable[[str, str], str | None] = lambda model, directory: write_model(
+        model, directory, b"lmgg"
+    )
+
+
+def write_model(model: str, directory: str, content: bytes) -> str:
+    path = Path(directory) / f"ggml-{model}.bin"
+    path.write_bytes(content)
+    return str(path)
 
 
 @pytest.fixture
@@ -44,8 +56,13 @@ def whisper(monkeypatch: pytest.MonkeyPatch) -> WhisperLog:
             log.audio.append(audio)
             return log.segments
 
+    def download_model(model: str, directory: str) -> str | None:
+        log.downloads.append((model, directory))
+        return log.download(model, directory)
+
     fake_module(monkeypatch, "pywhispercpp")
     fake_module(monkeypatch, "pywhispercpp.model", Model=Model)
+    fake_module(monkeypatch, "pywhispercpp.utils", download_model=download_model)
     return log
 
 
@@ -56,17 +73,72 @@ def test_transcriber_loads_model_into_created_directory(
     WhisperTranscriber("base.en", models_dir)
 
     assert models_dir.is_dir()
+    assert [model for model, _ in whisper.downloads] == ["base.en"]
+    assert list(models_dir.iterdir()) == [models_dir / "ggml-base.en.bin"]
     assert whisper.init == [
         (
-            "base.en",
+            str(models_dir / "ggml-base.en.bin"),
             {
-                "models_dir": str(models_dir),
                 "redirect_whispercpp_logs_to": None,
                 "print_progress": False,
                 "print_realtime": False,
             },
         )
     ]
+
+
+def test_transcriber_does_not_download_an_existing_model(
+    whisper: WhisperLog, tmp_path: Path
+) -> None:
+    (tmp_path / "ggml-base.en.bin").write_bytes(b"lmgg")
+
+    WhisperTranscriber("base.en", tmp_path)
+
+    assert whisper.downloads == []
+    assert len(whisper.init) == 1
+
+
+def interrupt_download(model: str, directory: str) -> str:
+    write_model(model, directory, b"lm")
+    raise KeyboardInterrupt
+
+
+@pytest.mark.parametrize(
+    ("download", "error"),
+    [
+        (lambda model, directory: None, ValueError),
+        (lambda model, directory: write_model(model, directory, b"<html>"), OSError),
+        (interrupt_download, KeyboardInterrupt),
+    ],
+    ids=["unknown model", "not a model", "interrupted"],
+)
+def test_failed_download_leaves_nothing_behind(
+    whisper: WhisperLog,
+    tmp_path: Path,
+    download: Callable[[str, str], str | None],
+    error: type[BaseException],
+) -> None:
+    models_dir = tmp_path / "whisper"
+    whisper.download = download
+
+    with pytest.raises(error):
+        WhisperTranscriber("base.en", models_dir)
+
+    assert list(models_dir.iterdir()) == []
+    assert whisper.init == []
+
+
+def test_transcriber_refuses_an_existing_file_that_is_not_a_model(
+    whisper: WhisperLog, tmp_path: Path
+) -> None:
+    path = tmp_path / "ggml-base.en.bin"
+    path.write_bytes(b"<html>")
+
+    with pytest.raises(OSError, match=re.escape(str(path))):
+        WhisperTranscriber("base.en", tmp_path)
+
+    assert whisper.downloads == []
+    assert whisper.init == []
 
 
 def test_transcribe_empty_input_skips_model(whisper: WhisperLog, tmp_path: Path) -> None:
