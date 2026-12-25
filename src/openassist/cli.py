@@ -150,9 +150,11 @@ def _run_voice(config: Config) -> int:
         return app.assistant.handle(text)  # `app` is built below, because it needs the loop
 
     try:
+        # Kept in a variable: Python crashes if this detector is freed while an error is raised.
+        wake = MicroWakeWordDetector(speech.wake_word, speech.wake_cutoff)
         loop = VoiceLoop(
             source=source,
-            wake=MicroWakeWordDetector(speech.wake_word, speech.wake_cutoff),
+            wake=wake,
             recorder=UtteranceRecorder(SileroVad()),
             transcriber=WhisperTranscriber(speech.stt_model, _whisper_dir(config)),
             synthesizer=PiperSynthesizer(speech.tts_voice, _voices_dir(config)),
