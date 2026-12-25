@@ -25,13 +25,17 @@ class LLMUnavailableError(Exception):
 
 @dataclass(frozen=True, slots=True)
 class Tool:
-    """An action. `handler` gets a validated `args_model` and returns speakable text."""
+    """An action. `handler` gets a validated `args_model` and returns speakable text.
+
+    With `evidence`, the result is information that the answer of the LLM must agree with.
+    """
 
     name: str
     description: str
     args_model: type[BaseModel]
     handler: Callable[[Any], str]
     slow: bool = False
+    evidence: bool = False
 
 
 @dataclass(frozen=True, slots=True)
@@ -47,6 +51,29 @@ class Intent:
     build_args: Callable[[re.Match[str]], Mapping[str, Any] | None]
 
 
+@dataclass(frozen=True, slots=True)
+class Examples:
+    """Example requests for a tool. A small model recognizes other wordings of them.
+
+    `build_args` gets the normalized utterance and returns the tool arguments, or None
+    when the request asks for more than the tool can do.
+    """
+
+    tool: str
+    phrases: tuple[str, ...]
+    build_args: Callable[[str], Mapping[str, Any] | None]
+
+
+@dataclass(frozen=True, slots=True)
+class Exchange:
+    """A request that a tier answered with one tool call."""
+
+    request: str
+    tool: str
+    arguments: Mapping[str, Any]
+    reply: str
+
+
 def _no_op() -> None:
     return None
 
@@ -57,6 +84,7 @@ class Plugin:
     tools: tuple[Tool, ...]
     intents: tuple[Intent, ...] = ()
     close: Callable[[], None] = _no_op
+    examples: tuple[Examples, ...] = ()
 
 
 @dataclass(frozen=True, slots=True)

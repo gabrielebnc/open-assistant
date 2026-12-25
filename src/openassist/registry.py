@@ -7,7 +7,15 @@ from typing import Any
 
 from pydantic import ValidationError
 
-from openassist.contracts import Intent, Plugin, PluginContext, PluginFactory, Tool, ToolError
+from openassist.contracts import (
+    Examples,
+    Intent,
+    Plugin,
+    PluginContext,
+    PluginFactory,
+    Tool,
+    ToolError,
+)
 
 logger = logging.getLogger(__name__)
 
@@ -19,6 +27,7 @@ class ToolRegistry:
         self._plugins: list[Plugin] = []
         self._tools: dict[str, Tool] = {}
         self._intents: list[Intent] = []
+        self._examples: list[Examples] = []
 
     def add_plugin(self, plugin: Plugin) -> None:
         """Register a plugin, or raise ValueError and leave the registry unchanged."""
@@ -27,19 +36,25 @@ class ToolRegistry:
             if tool.name in self._tools or tool.name in tools:
                 raise ValueError(f"Plugin {plugin.name}: tool {tool.name} is already registered")
             tools[tool.name] = tool
-        for intent in plugin.intents:
-            if intent.tool not in tools:
+        named = [item.tool for item in plugin.intents] + [item.tool for item in plugin.examples]
+        for name in named:
+            if name not in tools:
                 raise ValueError(
-                    f"Plugin {plugin.name}: an intent names {intent.tool}, "
+                    f"Plugin {plugin.name}: an intent or example names {name}, "
                     "which is not one of its tools"
                 )
         self._plugins.append(plugin)
         self._tools.update(tools)
         self._intents.extend(plugin.intents)
+        self._examples.extend(plugin.examples)
 
     @property
     def intents(self) -> tuple[Intent, ...]:
         return tuple(self._intents)
+
+    @property
+    def examples(self) -> tuple[Examples, ...]:
+        return tuple(self._examples)
 
     def schemas(self) -> list[dict[str, Any]]:
         """Describe the tools in the function-calling format of the LLM."""
@@ -58,6 +73,10 @@ class ToolRegistry:
     def is_slow(self, name: str) -> bool:
         tool = self._tools.get(name)
         return tool is not None and tool.slow
+
+    def is_evidence(self, name: str) -> bool:
+        tool = self._tools.get(name)
+        return tool is not None and tool.evidence
 
     def call(self, name: str, arguments: Mapping[str, Any]) -> str:
         """Run a tool. Every failure raises ToolError with a speakable message."""

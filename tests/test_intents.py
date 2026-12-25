@@ -5,7 +5,7 @@ from typing import Any
 import pytest
 from pydantic import BaseModel
 
-from openassist.contracts import Intent, Plugin, Responder, Tool, ToolError
+from openassist.contracts import Exchange, Intent, Plugin, Responder, Tool, ToolError
 from openassist.intents import IntentRouter, normalize
 from openassist.registry import ToolRegistry
 
@@ -81,6 +81,19 @@ def test_none_arguments_try_the_next_intent() -> None:
     router = make_router(make_intent("go", None), make_intent("go", {"word": "second"}))
     assert router.respond("go") == "second"
     assert make_router(make_intent("go", None)).respond("go") is None
+
+
+def test_reports_an_answer_with_its_tool_call() -> None:
+    answers: list[Exchange] = []
+    registry = ToolRegistry()
+    tool = Tool("say", "Says a word", Args, lambda args: args.word)
+    registry.add_plugin(Plugin("p", (tool,), (make_intent("go", {"word": "x"}),)))
+    router = IntentRouter(registry, answers.append)
+
+    router.respond("Go!")
+    router.respond("something else")
+
+    assert answers == [Exchange("Go!", "say", {"word": "x"}, "x")]
 
 
 def test_tool_error_message_is_the_reply() -> None:

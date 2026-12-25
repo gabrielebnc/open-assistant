@@ -23,6 +23,11 @@ class LLMConfig(_Section):
     history_seconds: float = 300.0
 
 
+class LightConfig(_Section):
+    enabled: bool = True
+    threshold: float = Field(default=0.6, gt=0, lt=1)
+
+
 class SpeechConfig(_Section):
     wake_word: Literal["hey_jarvis", "hey_mycroft", "okay_nabu", "alexa"] = "hey_jarvis"
     wake_cutoff: float = Field(default=0.8, gt=0, lt=1)
@@ -33,6 +38,7 @@ class SpeechConfig(_Section):
 class Config(_Section):
     data_dir: Annotated[Path, AfterValidator(Path.expanduser)] = DEFAULT_DATA_DIR
     enabled_plugins: tuple[str, ...] = ("clock", "timers", "web_search")
+    light: LightConfig = LightConfig()
     llm: LLMConfig = LLMConfig()
     speech: SpeechConfig = SpeechConfig()
     plugin_settings: dict[str, dict[str, Any]] = Field(default_factory=dict)
