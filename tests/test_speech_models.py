@@ -1,0 +1,190 @@
+"""The speech modules with their real models, on synthesized speech."""
+
+from collections import deque
+from collections.abc import Callable
+from datetime import datetime
+
+import numpy as np
+import pytest
+
+from openassist.config import Config
+from openassist.contracts import FRAME_SAMPLES, SAMPLE_RATE, Pcm, Plugin
+from openassist.intents import IntentRouter
+from openassist.plugins import clock, timers
+from openassist.registry import ToolRegistry
+from openassist.speech.recorder import UtteranceRecorder
+from openassist.speech.stt import WhisperTranscriber
+from openassist.speech.tts import PiperSynthesizer
+from openassist.speech.vad import SileroVad
+from openassist.speech.wake import MicroWakeWordDetector
+
+pytestmark = pytest.mark.models
+
+_ATTEMPTS = 3
+_PREROLL_FRAMES = 10
+
+
+class MemorySource:
+    """A `FrameSource` that serves audio held in memory, then nothing."""
+
+    def __init__(self, samples: Pcm) -> None:
+        padding = -len(samples) % FRAME_SAMPLES
+        padded = np.pad(samples, (0, padding))
+        self._frames = deque(padded.reshape(-1, FRAME_SAMPLES))
+
+    def read(self, timeout: float) -> Pcm | None:
+        return self._frames.popleft() if self._frames else None
+
+    def clear(self) -> None:
+        self._frames.clear()
+
+
+class FakeTimer:
+    """Stands in for `threading.Timer`, so that no countdown really runs."""
+
+    def __init__(self, interval: float, function: Callable[[], None]) -> None:
+        self.interval = interval
+        self.daemon = False
+
+    def start(self) -> None:
+        pass
+
+    def cancel(self) -> None:
+        pass
+
+
+@pytest.fixture(scope="session")
+def synthesizer() -> PiperSynthesizer:
+    config = Config()
+    return PiperSynthesizer(config.speech.tts_voice, config.data_dir / "voices")
+
+
+@pytest.fixture(scope="session")
+def wake() -> MicroWakeWordDetector:
+    return MicroWakeWordDetector("hey_jarvis", 0.8)
+
+
+@pytest.fixture(scope="session")
+def vad() -> SileroVad:
+    return SileroVad()
+
+
+@pytest.fixture(scope="session")
+def recorder(vad: SileroVad) -> UtteranceRecorder:
+    return UtteranceRecorder(vad)
+
+
+@pytest.fixture(scope="session")
+def transcriber() -> WhisperTranscriber:
+    return WhisperTranscriber("base.en", Config().data_dir / "whisper")
+
+
+def speak(synthesizer: PiperSynthesizer, sentence: str) -> MemorySource:
+    """The sentence as microphone frames, with silence before and after it."""
+    clip = synthesizer.synthesize(sentence)
+    length = round(len(clip.samples) * SAMPLE_RATE / clip.sample_rate)
+    times = np.arange(length) / SAMPLE_RATE
+    clip_times = np.arange(len(clip.samples)) / clip.sample_rate
+    resampled = np.interp(times, clip_times, clip.samples).astype(np.int16)
+    before = np.zeros(SAMPLE_RATE, dtype=np.int16)
+    after = np.zeros(2 * SAMPLE_RATE, dtype=np.int16)
+    return MemorySource(np.concatenate([before, resampled, after]))
+
+
+def wait_for_wake_word(wake: MicroWakeWordDetector, source: MemorySource) -> list[Pcm] | None:
+    """Read until the wake word and return the pre-roll, or None if it is never heard."""
+    wake.reset()
+    preroll: deque[Pcm] = deque(maxlen=_PREROLL_FRAMES)
+    while (frame := source.read(timeout=0.1)) is not None:
+        preroll.append(frame)
+        if wake.detect(frame):
+            return list(preroll)
+    return None
+
+
+def assert_command(
+    sentence: str,
+    plugin: Plugin,
+    expected_reply: str,
+    synthesizer: PiperSynthesizer,
+    wake: MicroWakeWordDetector,
+    recorder: UtteranceRecorder,
+    transcriber: WhisperTranscriber,
+) -> None:
+    """Say the sentence up to 3 times until the wake word and the command both work."""
+    registry = ToolRegistry()
+    registry.add_plugin(plugin)
+    router = IntentRouter(registry)
+    failures: list[str] = []
+    for _ in range(_ATTEMPTS):
+        source = speak(synthesizer, sentence)
+        preroll = wait_for_wake_word(wake, source)
+        if preroll is None:
+            failures.append("wake word not detected")
+            continue
+        command = recorder.record(source, preroll)
+        if command is None:
+            failures.append("no speech recorded")
+            continue
+        text = transcriber.transcribe(command)
+        reply = router.respond(text)
+        if reply == expected_reply:
+            return
+        failures.append(f"heard {text!r}, replied {reply!r}")
+    pytest.fail(f"{sentence!r} failed {_ATTEMPTS} times: {failures}")
+
+
+def test_spoken_command_sets_a_timer(
+    synthesizer: PiperSynthesizer,
+    wake: MicroWakeWordDetector,
+    recorder: UtteranceRecorder,
+    transcriber: WhisperTranscriber,
+) -> None:
+    started: list[FakeTimer] = []
+
+    def make_timer(interval: float, function: Callable[[], None]) -> FakeTimer:
+        started.append(FakeTimer(interval, function))
+        return started[-1]
+
+    service = timers.TimerService(lambda text: None, timer_factory=make_timer)
+
+    assert_command(
+        "Hey Jarvis, set a timer for ten minutes.",
+        timers.build_plugin(service),
+        "Timer set for 10 minutes.",
+        synthesizer,
+        wake,
+        recorder,
+        transcriber,
+    )
+
+    assert [timer.interval for timer in started] == [600]
+
+
+def test_spoken_command_tells_the_time(
+    synthesizer: PiperSynthesizer,
+    wake: MicroWakeWordDetector,
+    recorder: UtteranceRecorder,
+    transcriber: WhisperTranscriber,
+) -> None:
+    assert_command(
+        "Hey Jarvis, what time is it?",
+        clock.build_plugin(lambda zone: datetime(2026, 12, 25, 15, 5)),
+        "It's 3:05 PM.",
+        synthesizer,
+        wake,
+        recorder,
+        transcriber,
+    )
+
+
+def test_other_speech_does_not_wake(
+    synthesizer: PiperSynthesizer, wake: MicroWakeWordDetector
+) -> None:
+    source = speak(synthesizer, "What a lovely day it is for a walk in the park.")
+
+    assert wait_for_wake_word(wake, source) is None
+
+
+def test_silence_is_transcribed_as_nothing(transcriber: WhisperTranscriber) -> None:
+    assert transcriber.transcribe(np.zeros(2 * SAMPLE_RATE, dtype=np.int16)) == ""
