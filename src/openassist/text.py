@@ -2,7 +2,7 @@
 
 import re
 
-_THINK = re.compile(r"<think>.*?</think>", re.DOTALL)
+_THINK = re.compile(r"<think>.*?(?:</think>|\Z)", re.DOTALL)
 # The address may hold one level of parentheses, as in Wikipedia links.
 _LINK = re.compile(r"\[([^\]]*)\]\((?:[^()]|\([^()]*\))*\)")
 # Punctuation after an address belongs to the sentence, so it stays.

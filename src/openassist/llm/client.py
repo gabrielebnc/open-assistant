@@ -15,7 +15,11 @@ class ChatClient:
     def __init__(self, config: LLMConfig, transport: httpx.BaseTransport | None = None) -> None:
         self._config = config
         self._url = f"{config.base_url.rstrip('/')}/chat/completions"
-        self._http = httpx.Client(timeout=config.timeout_seconds, transport=transport)
+        self._http = httpx.Client(
+            timeout=config.timeout_seconds,
+            transport=transport,
+            trust_env=False,  # a proxy from the environment would see every conversation
+        )
 
     def complete(
         self,
