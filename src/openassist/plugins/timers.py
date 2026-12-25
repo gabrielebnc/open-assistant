@@ -187,7 +187,9 @@ def _set_args(match: re.Match[str]) -> Mapping[str, Any] | None:
 
 
 def _cancel_args(match: re.Match[str]) -> Mapping[str, Any] | None:
-    return {"label": match["label"]} if _is_name(match["label"]) else None
+    label = match["label"]
+    # A duration may hold "second" or "and", as in "the 30 second timer".
+    return {"label": label} if parse_duration(label) or _is_name(label) else None
 
 
 _NOT_IN_A_NAME = frozenset(
