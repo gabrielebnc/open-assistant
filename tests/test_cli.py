@@ -18,10 +18,13 @@ from openassist.speech.player import tone
 VOICE_LIBRARIES = ("sounddevice", "pywhispercpp", "piper_tts", "pymicro_wakeword", "pysilero_vad")
 
 
-def write_config(tmp_path: Path, top: str = "") -> str:
+def write_config(tmp_path: Path, top: str = "", light: bool = False) -> str:
     path = tmp_path / "config.toml"
     data_dir = (tmp_path / "data").as_posix()
-    path.write_text(f'data_dir = "{data_dir}"\n{top}\n[llm]\nbase_url = "http://127.0.0.1:1/v1"\n')
+    path.write_text(
+        f'data_dir = "{data_dir}"\n{top}\n[llm]\nbase_url = "http://127.0.0.1:1/v1"\n'
+        f"[light]\nenabled = {str(light).lower()}\n"
+    )
     return str(path)
 
 
@@ -312,6 +315,30 @@ def test_setup_creates_both_models_and_prints_their_paths(
     output = capsys.readouterr().out
     assert str(tmp_path / "data" / "whisper" / "ggml-base.en.bin") in output
     assert str(tmp_path / "data" / "voices" / "en_US-ljspeech-medium.onnx") in output
+    assert "Light model" not in output
+
+
+def test_setup_downloads_the_light_model_first(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    speech = install_fake_speech(monkeypatch)
+    directories: list[Path] = []
+    monkeypatch.setattr(cli, "download_light_model", directories.append)
+    config = write_config(tmp_path, light=True)
+
+    assert cli.main(["--config", config, "setup"]) == 0
+
+    assert directories == [tmp_path / "data" / "light"]
+    assert f"Light model: {tmp_path / 'data' / 'light' / 'model.onnx'}\n" in capsys.readouterr().out
+
+    def fail(directory: Path) -> None:
+        raise OSError("The download failed")
+
+    speech.built.clear()
+    monkeypatch.setattr(cli, "download_light_model", fail)
+    assert cli.main(["--config", config, "setup"]) == 1
+    assert capsys.readouterr().err == "The download failed\n"
+    assert speech.built == {}
 
 
 @pytest.mark.parametrize("command", ["run", "setup"])
@@ -347,6 +374,8 @@ def prepare_healthy_system(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> F
         path.parent.mkdir(parents=True, exist_ok=True)
         path.touch()
 
+    monkeypatch.setattr(cli, "is_whisper_model", lambda path: True)
+
     def get(url: str, timeout: float, trust_env: bool) -> httpx.Response:
         assert url == "http://127.0.0.1:1/v1/models"
         assert trust_env is False
@@ -367,8 +396,35 @@ def test_doctor_passes(
     assert cli.main(["--config", write_config(tmp_path), "doctor"]) == 0
 
     output = capsys.readouterr().out.splitlines()
-    assert len(output) == 5
+    assert len(output) == 6
     assert all(line.startswith("ok ") for line in output)
+
+
+@pytest.mark.parametrize("damaged", ["Light model", "Whisper model", "voice"])
+def test_doctor_reports_a_damaged_model(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+    damaged: str,
+) -> None:
+    def fail(*args: object) -> object:
+        raise OSError("damaged")
+
+    prepare_healthy_system(tmp_path, monkeypatch)
+    if damaged == "Whisper model":
+        monkeypatch.setattr(cli, "is_whisper_model", lambda path: False)
+    elif damaged == "voice":
+        monkeypatch.setattr(cli, "PiperSynthesizer", fail)
+    config = write_config(tmp_path, light=damaged == "Light model")
+
+    assert cli.main(["--config", config, "doctor"]) == 1
+
+    failed = [line for line in capsys.readouterr().out.splitlines() if line.startswith("FAIL")]
+    if damaged == "Light model":
+        assert failed == ["FAIL  Light model: openassist setup"]
+    else:
+        hint = "delete damaged files, then run: openassist setup"
+        assert failed == [f"FAIL  Speech models: {hint}"]
 
 
 def test_doctor_reports_a_silent_microphone(
@@ -396,7 +452,7 @@ def test_doctor_reports_every_failing_check(
         raise httpx.ConnectError("refused")
 
     monkeypatch.setattr(httpx, "get", get)
-    config = write_config(tmp_path, "plugin_settings.web_search.nope = 1")
+    config = write_config(tmp_path, "plugin_settings.web_search.nope = 1", light=True)
 
     assert cli.main(["--config", config, "doctor"]) == 1
 
@@ -404,6 +460,7 @@ def test_doctor_reports_every_failing_check(
     assert [line.split(":")[0] for line in output] == [
         "FAIL  Plugins",
         "FAIL  LLM server",
+        "FAIL  Light model",
         "FAIL  Speech models",
         "FAIL  Speaker",
         "FAIL  Microphone",

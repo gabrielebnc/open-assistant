@@ -1,5 +1,6 @@
 """The speech modules with their real models, on synthesized speech."""
 
+import os
 import subprocess
 import sys
 from collections import deque
@@ -16,7 +17,7 @@ from openassist.intents import IntentRouter
 from openassist.plugins import clock, timers
 from openassist.registry import ToolRegistry
 from openassist.speech.recorder import UtteranceRecorder
-from openassist.speech.stt import WhisperTranscriber
+from openassist.speech.stt import WhisperTranscriber, whisper_model_path
 from openassist.speech.tts import PiperSynthesizer
 from openassist.speech.vad import SileroVad
 from openassist.speech.wake import MicroWakeWordDetector
@@ -193,24 +194,100 @@ def test_silence_is_transcribed_as_nothing(transcriber: WhisperTranscriber) -> N
     assert transcriber.transcribe(np.zeros(2 * SAMPLE_RATE, dtype=np.int16)) == ""
 
 
-def test_run_reports_a_damaged_model(tmp_path: Path) -> None:
-    """Runs in its own process, because the wake word library can crash Python here."""
-    model = tmp_path / "whisper" / "ggml-base.en.bin"
-    model.parent.mkdir()
-    model.write_bytes(b"x")
-    config = tmp_path / "config.toml"
-    config.write_text(f"data_dir = '{tmp_path}'\n", encoding="utf-8")
-    program = "import sys; from openassist.cli import main; sys.exit(main(sys.argv[1:]))"
+def run_and_fail(
+    tmp_path: Path, *, stt_model: str = "base.en", setup: str = "", proxy: str | None = None
+) -> "subprocess.CompletedProcess[str]":
+    """Run `openassist run` where loading fails, after the Python statements in `setup`.
 
-    result = subprocess.run(
+    This needs its own process, because the wake word library can crash Python here. The
+    microphone is never opened, because loading fails first.
+    """
+    config = tmp_path / "config.toml"
+    config.write_text(
+        f"data_dir = '{tmp_path}'\n[light]\nenabled = false\n[speech]\nstt_model = '{stt_model}'\n",
+        encoding="utf-8",
+    )
+    program = f"import sys\n{setup}\nfrom openassist.cli import main\nsys.exit(main(sys.argv[1:]))"
+    environment = dict(os.environ)
+    if proxy is not None:
+        environment |= {name: proxy for name in ("HTTPS_PROXY", "https_proxy")}
+        environment |= {name: "" for name in ("NO_PROXY", "no_proxy")}
+    return subprocess.run(
         [sys.executable, "-c", program, "--config", str(config), "run"],
         capture_output=True,
         text=True,
         timeout=60,
+        env=environment,
     )
+
+
+def copy_whisper_model(tmp_path: Path) -> None:
+    target = whisper_model_path("base.en", tmp_path / "whisper")
+    target.parent.mkdir()
+    target.symlink_to(whisper_model_path("base.en", Config().data_dir / "whisper"))
+
+
+@pytest.mark.usefixtures("transcriber")
+@pytest.mark.parametrize("part", [0, 0.5])
+def test_run_reports_a_damaged_model(tmp_path: Path, part: float) -> None:
+    model = whisper_model_path("base.en", tmp_path / "whisper")
+    model.parent.mkdir()
+    whole = whisper_model_path("base.en", Config().data_dir / "whisper").read_bytes()
+    model.write_bytes(whole[: int(len(whole) * part)] or b"x")
+
+    result = run_and_fail(tmp_path)
 
     assert result.returncode == 1
     assert result.stderr == (
-        f"Could not load the speech models: {model} is not a Whisper model. "
+        f"Could not load the speech models: {model} is not a complete Whisper model. "
         "Delete it and run: openassist setup\n"
     )
+
+
+def test_run_reports_an_unknown_model(tmp_path: Path) -> None:
+    result = run_and_fail(tmp_path, stt_model="nope")
+    assert result.returncode == 1
+    assert "There is no Whisper model called nope\n" in result.stderr
+
+
+def test_run_reports_a_failed_download(tmp_path: Path) -> None:
+    result = run_and_fail(tmp_path, proxy="http://127.0.0.1:1")
+    assert result.returncode == 1
+    assert "Could not load the speech models: " in result.stderr
+
+
+@pytest.mark.usefixtures("transcriber")
+def test_run_reports_a_damaged_voice(tmp_path: Path) -> None:
+    copy_whisper_model(tmp_path)
+    voice = tmp_path / "voices" / "en_US-ljspeech-medium.onnx"
+    voice.parent.mkdir()
+    voice.write_bytes(b"x")
+    voice.with_name(f"{voice.name}.json").write_text("{}", encoding="utf-8")
+
+    result = run_and_fail(tmp_path)
+
+    assert result.returncode == 1
+    assert f"{voice} is not a working Piper voice" in result.stderr
+
+
+@pytest.mark.usefixtures("transcriber")
+@pytest.mark.parametrize(
+    ("setup", "status"),
+    [
+        ("sys.modules['piper_tts'] = None", 2),
+        (
+            "import piper_tts\n"
+            "def interrupt(*args): raise KeyboardInterrupt\n"
+            "piper_tts.PiperVoice.load = interrupt",
+            0,
+        ),
+    ],
+    ids=["piper missing", "ctrl-c"],
+)
+def test_run_ends_cleanly_while_loading(tmp_path: Path, setup: str, status: int) -> None:
+    copy_whisper_model(tmp_path)
+    for name in ("en_US-ljspeech-medium.onnx", "en_US-ljspeech-medium.onnx.json"):
+        path = tmp_path / "voices" / name
+        path.parent.mkdir(exist_ok=True)
+        path.touch()
+    assert run_and_fail(tmp_path, setup=setup).returncode == status

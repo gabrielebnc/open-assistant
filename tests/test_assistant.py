@@ -1,11 +1,15 @@
 import logging
 import re
+from pathlib import Path
 
+import numpy as np
 import pytest
+from numpy.typing import NDArray
 
+from openassist import app as app_module
 from openassist.app import build_app
-from openassist.assistant import Assistant
-from openassist.config import Config, LLMConfig
+from openassist.assistant import LLM_UNAVAILABLE, Assistant
+from openassist.config import Config, LightConfig, LLMConfig
 from openassist.contracts import LLMUnavailableError
 from openassist.llm.client import ChatClient
 
@@ -86,7 +90,9 @@ def test_built_app_without_a_language_model(monkeypatch: pytest.MonkeyPatch) -> 
         close(client)
 
     monkeypatch.setattr(ChatClient, "close", record_close)
-    config = Config(llm=LLMConfig(base_url="http://127.0.0.1:1/v1"))
+    config = Config(
+        light=LightConfig(enabled=False), llm=LLMConfig(base_url="http://127.0.0.1:1/v1")
+    )
     announced: list[str] = []
     slow: list[bool] = []
 
@@ -107,3 +113,38 @@ def test_built_app_without_a_language_model(monkeypatch: pytest.MonkeyPatch) -> 
     assert len(closed) == 1
     assert announced == []
     assert slow == []
+
+
+def no_op(*args: object) -> None:
+    return None
+
+
+def test_built_app_without_the_light_model(
+    tmp_path: Path, caplog: pytest.LogCaptureFixture
+) -> None:
+    config = Config(data_dir=tmp_path, llm=LLMConfig(base_url="http://127.0.0.1:1/v1"))
+    with build_app(config, announce=no_op, on_slow_tool=no_op) as app:
+        assert app.assistant.handle("what time is it").startswith("It's ")
+        assert app.assistant.handle("got the time") == LLM_UNAVAILABLE
+    assert "The light model is missing or damaged. Run: openassist setup" in caplog.messages
+
+
+def test_built_app_with_the_light_model(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
+    class Encoder:
+        def __init__(self, directory: Path) -> None:
+            assert directory == tmp_path / "light"
+
+        def encode(self, sentence: str) -> NDArray[np.float32]:
+            is_time = sentence in ("got the time", "tell me the time", "what time is it")
+            return np.array([is_time, not is_time], dtype=np.float32)
+
+    monkeypatch.setattr(app_module, "light_model_is_ready", lambda directory: True)
+    monkeypatch.setattr(app_module, "SentenceEncoder", Encoder)
+    config = Config(
+        data_dir=tmp_path,
+        light=LightConfig(threshold=0.01),
+        llm=LLMConfig(base_url="http://127.0.0.1:1/v1"),
+    )
+    with build_app(config, announce=no_op, on_slow_tool=no_op) as app:
+        assert app.assistant.handle("got the time").startswith("It's ")
+        assert app.assistant.handle("who won the match") == LLM_UNAVAILABLE
