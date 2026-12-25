@@ -314,7 +314,8 @@ _ASK_TO_CANCEL = (
     r"|i need you to) )*"
     r"(?:abort|cancel|clear|delete|dismiss|ditch|drop|end|forget(?: about)?|get rid of|kill"
     r"|never ?mind|remove|scrap|stop|shut down|(?:shut|switch|turn)(?: off|(?=.* off$))"
-    r"|i (?:don't|do not|no longer) (?:need|want)|i changed my mind about)"
+    r"|i (?:don't|do not|no longer) (?:need|want)(?! (?:all|both|every)\b|.* off$)"
+    r"|i changed my mind about)"
 )
 _CANCEL_ALL = re.compile(
     rf"{_ASK_TO_CANCEL} (?:all|both|every|my|the|these|those)(?: of)?(?: my| the| these| those)?"
