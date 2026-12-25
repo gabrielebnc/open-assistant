@@ -250,7 +250,13 @@ def test_built_app_serves_the_panels(tmp_path: Path) -> None:
         with httpx.Client(trust_env=False) as client:
             panels = client.get(url).json()["panels"]
 
-    assert [panel["name"] for panel in panels] == ["clock", "timers", "conversation"]
+    assert [panel["name"] for panel in panels] == [
+        "clock",
+        "timers",
+        "shopping",
+        "todo",
+        "conversation",
+    ]
     assert panels[-1]["data"] == {
         "messages": [
             {"speaker": "user", "text": "what time is it"},
