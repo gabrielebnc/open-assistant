@@ -12,7 +12,7 @@ from typing import Any, Protocol
 
 from pydantic import BaseModel, Field
 
-from openassist.contracts import Examples, Intent, Plugin, PluginContext, Tool, ToolError
+from openassist.contracts import Examples, Intent, Panel, Plugin, PluginContext, Tool, ToolError
 from openassist.plugins.durations import format_duration, parse_duration, split_duration
 
 _MAX_SECONDS = 24 * 3600
@@ -112,6 +112,22 @@ class TimerService:
             left = max(0, math.ceil(round(timer.deadline - now, 3)))
             sentences.append(f"Your {name} has {format_duration(left)} left.")
         return " ".join(sentences)
+
+    def panel(self) -> Mapping[str, Any]:
+        """The running timers for a display, the next one to finish first."""
+        with self._lock:
+            running = sorted(self._running.values(), key=lambda timer: timer.deadline)
+            now = self._clock()
+        return {
+            "timers": [
+                {
+                    "label": timer.label,
+                    "seconds": timer.seconds,
+                    "seconds_left": max(0, math.ceil(round(timer.deadline - now, 3))),
+                }
+                for timer in running
+            ]
+        }
 
     def cancel_timer(self, args: CancelTimerArgs) -> str:
         label = _label_key(args.label)
@@ -423,6 +439,7 @@ def build_plugin(service: TimerService) -> Plugin:
             Examples("cancel_timer", _CANCEL_EXAMPLES, _cancel_from_words),
         ),
         close=service.close,
+        panels=(Panel("timers", "Timers", "timers", service.panel),),
     )
 
 

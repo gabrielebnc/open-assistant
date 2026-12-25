@@ -35,9 +35,15 @@ class SpeechConfig(_Section):
     tts_voice: str = "en_US-ljspeech-medium"
 
 
+class DisplayConfig(_Section):
+    mode: Literal["off", "serve", "window"] = "off"
+    port: int = Field(default=8643, ge=1, le=65535)
+
+
 class Config(_Section):
     data_dir: Annotated[Path, AfterValidator(Path.expanduser)] = DEFAULT_DATA_DIR
     enabled_plugins: tuple[str, ...] = ("clock", "timers", "web_search")
+    display: DisplayConfig = DisplayConfig()
     light: LightConfig = LightConfig()
     llm: LLMConfig = LLMConfig()
     speech: SpeechConfig = SpeechConfig()

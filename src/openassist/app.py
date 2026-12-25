@@ -50,7 +50,9 @@ def build_app(
     config: Config, *, announce: Callable[[str], None], on_slow_tool: Callable[[], None]
 ) -> App:
     """Load the enabled plugins and connect the tiers to them."""
-    registry = load_plugins(config.enabled_plugins, config.plugin_settings, announce)
+    registry = load_plugins(
+        config.enabled_plugins, config.plugin_settings, announce, config.data_dir
+    )
     client = ChatClient(config.llm)
     agent = LLMAgent(
         client,

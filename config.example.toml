@@ -8,6 +8,13 @@ data_dir = "~/.local/share/openassist"
 # Plugins to load, by name. Available: clock, timers, web_search.
 enabled_plugins = ["clock", "timers", "web_search"]
 
+[display]
+# "off", "serve" (panels for a display that you start yourself) or "window" (also open the window).
+# The option --display of "openassist run" and "openassist text" means "window".
+mode = "off"
+# Port for displays. Only programs on this computer can connect.
+port = 8643
+
 [llm]
 # OpenAI-compatible server. llama-server (scripts/run-llm.sh) listens here.
 base_url = "http://127.0.0.1:8642/v1"

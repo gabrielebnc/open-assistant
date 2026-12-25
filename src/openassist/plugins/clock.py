@@ -9,7 +9,7 @@ from zoneinfo import ZoneInfo, ZoneInfoNotFoundError, available_timezones
 
 from pydantic import BaseModel, Field
 
-from openassist.contracts import Examples, Intent, Plugin, PluginContext, Tool, ToolError
+from openassist.contracts import Examples, Intent, Panel, Plugin, PluginContext, Tool, ToolError
 
 _TIME_PHRASES = re.compile(
     r"(?:do you know )?what time (?:is it|it is)"
@@ -133,6 +133,9 @@ def build_plugin(now: Callable[[ZoneInfo | None], datetime]) -> Plugin:
         current = now(None)
         return f"Today is {current:%A}, {current:%B} {current.day}, {current.year}."
 
+    def get_panel() -> Mapping[str, Any]:
+        return {"now": now(None).astimezone().isoformat(timespec="seconds")}
+
     return Plugin(
         name="clock",
         tools=(
@@ -154,6 +157,7 @@ def build_plugin(now: Callable[[ZoneInfo | None], datetime]) -> Plugin:
             Examples("get_time", _TIME_EXAMPLES, _now_args),
             Examples("get_date", _DATE_EXAMPLES, _now_args),
         ),
+        panels=(Panel("clock", "Time", "clock", get_panel),),
     )
 
 

@@ -1,5 +1,6 @@
 import re
 from datetime import datetime
+from pathlib import Path
 from zoneinfo import ZoneInfo
 
 import pytest
@@ -123,7 +124,16 @@ def test_midnight_and_noon(hour: int, expected: str) -> None:
     assert registry.call("get_time", {}) == f"It's {expected}."
 
 
+def test_panel(registry: ToolRegistry) -> None:
+    [panel] = registry.panels
+    assert (panel.name, panel.title, panel.kind) == ("clock", "Time", "clock")
+    now = panel.read()["now"]
+    # The offset is the local one of the machine that runs the test.
+    assert now == fake_now(None).astimezone().isoformat(timespec="seconds")
+    assert re.fullmatch(r"2026-12-25T15:05:00[+-]\d\d:\d\d", now)
+
+
 def test_create_plugin_uses_the_real_clock() -> None:
     registry = ToolRegistry()
-    registry.add_plugin(create_plugin(PluginContext(announce=lambda text: None)))
+    registry.add_plugin(create_plugin(PluginContext(announce=lambda text: None, data_dir=Path())))
     assert re.fullmatch(r"It's \d{1,2}:\d\d [AP]M\.", registry.call("get_time", {}))

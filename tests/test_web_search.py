@@ -1,5 +1,6 @@
 import logging
 from collections.abc import Callable
+from pathlib import Path
 from typing import Any
 
 import httpx
@@ -62,7 +63,7 @@ def searxng(
 def make_plugin(
     settings: dict[str, Any], transport: httpx.BaseTransport | None = None
 ) -> tuple[ToolRegistry, Plugin]:
-    context = PluginContext(announce=lambda text: None, settings=settings)
+    context = PluginContext(announce=lambda text: None, data_dir=Path(), settings=settings)
     plugin = create_plugin(context, transport=transport)
     registry = ToolRegistry()
     registry.add_plugin(plugin)

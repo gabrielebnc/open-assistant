@@ -3,7 +3,8 @@
 import re
 from collections.abc import Callable, Mapping
 from dataclasses import dataclass, field
-from typing import Any, Protocol
+from pathlib import Path
+from typing import Any, Literal, Protocol
 
 import numpy as np
 from numpy.typing import NDArray
@@ -44,11 +45,15 @@ class Intent:
 
     `pattern` must match the whole normalized utterance. `build_args` returns the
     tool arguments, or None when the phrase turns out not to fit.
+
+    With `keep_text`, the utterance keeps its capitals and commas, so compile the
+    pattern with re.IGNORECASE.
     """
 
     tool: str
     pattern: re.Pattern[str]
     build_args: Callable[[re.Match[str]], Mapping[str, Any] | None]
+    keep_text: bool = False
 
 
 @dataclass(frozen=True, slots=True)
@@ -74,6 +79,29 @@ class Exchange:
     reply: str
 
 
+@dataclass(frozen=True, slots=True)
+class PanelAction:
+    """Something the user can do in a panel. `handler` gets a validated `args_model`."""
+
+    args_model: type[BaseModel]
+    handler: Callable[[Any], None]
+
+
+@dataclass(frozen=True, slots=True)
+class Panel:
+    """Information that a display can show. The display decides how a `kind` looks.
+
+    `read` returns JSON values in the shape of the kind, see docs/display-protocol.md.
+    It and the actions are called from any thread.
+    """
+
+    name: str
+    title: str
+    kind: Literal["clock", "list", "timers", "conversation"]
+    read: Callable[[], Mapping[str, Any]]
+    actions: Mapping[str, PanelAction] = field(default_factory=dict)
+
+
 def _no_op() -> None:
     return None
 
@@ -85,13 +113,18 @@ class Plugin:
     intents: tuple[Intent, ...] = ()
     close: Callable[[], None] = _no_op
     examples: tuple[Examples, ...] = ()
+    panels: tuple[Panel, ...] = ()
 
 
 @dataclass(frozen=True, slots=True)
 class PluginContext:
-    """What a plugin receives. `announce` speaks to the user later, from any thread."""
+    """What a plugin receives. `announce` speaks to the user later, from any thread.
+
+    `data_dir` is where a plugin keeps its files. It may not exist yet.
+    """
 
     announce: Callable[[str], None]
+    data_dir: Path
     settings: Mapping[str, Any] = field(default_factory=dict)
 
 
