@@ -1,0 +1,267 @@
+from collections.abc import Callable
+from datetime import datetime
+
+import pytest
+
+from openassist.contracts import PluginContext, ToolError
+from openassist.intents import IntentRouter
+from openassist.plugins import clock, timers
+from openassist.plugins.durations import format_duration, parse_duration
+from openassist.registry import ToolRegistry
+
+
+class FakeTimer:
+    def __init__(self, interval: float, function: Callable[[], None]) -> None:
+        self.interval = interval
+        self.function = function
+        self.daemon = False
+        self.started = False
+        self.cancelled = False
+
+    def start(self) -> None:
+        self.started = True
+
+    def cancel(self) -> None:
+        self.cancelled = True
+
+
+class Harness:
+    def __init__(self) -> None:
+        self.now = 1000.1
+        self.timers: list[FakeTimer] = []
+        self.announced: list[str] = []
+        service = timers.TimerService(self.announced.append, lambda: self.now, self._make_timer)
+        self.registry = ToolRegistry()
+        self.registry.add_plugin(timers.build_plugin(service))
+        self.registry.add_plugin(clock.build_plugin(lambda zone: datetime(2026, 12, 25)))
+        self.router = IntentRouter(self.registry)
+
+    def _make_timer(self, interval: float, function: Callable[[], None]) -> FakeTimer:
+        timer = FakeTimer(interval, function)
+        self.timers.append(timer)
+        return timer
+
+    def say(self, text: str) -> str | None:
+        return self.router.respond(text)
+
+
+@pytest.fixture
+def harness() -> Harness:
+    return Harness()
+
+
+@pytest.mark.parametrize(
+    ("phrase", "seconds", "reply"),
+    [
+        ("Set a timer for 10 minutes.", 600, "Timer set for 10 minutes."),
+        ("Set a timer for 10 minutes for the pasta", 600, "Pasta timer set for 10 minutes."),
+        (
+            "set a pasta timer for an hour and a half",
+            5400,
+            "Pasta timer set for 1 hour and 30 minutes.",
+        ),
+        ("Set a 10-minute timer", 600, "Timer set for 10 minutes."),
+        ("start a five minute timer for my eggs", 300, "Eggs timer set for 5 minutes."),
+        ("timer 5 minutes", 300, "Timer set for 5 minutes."),
+    ],
+)
+def test_set_phrases(harness: Harness, phrase: str, seconds: int, reply: str) -> None:
+    assert harness.say(phrase) == reply
+    [timer] = harness.timers
+    assert timer.interval == seconds
+    assert timer.started
+    assert timer.daemon
+
+
+@pytest.mark.parametrize(
+    "phrase",
+    [
+        "set a timer",
+        "set a timer for 10 minutes and tell me a joke",
+        "set a timer for when the match starts",
+        "what time is it in Tokyo",
+        "what time is it when the show starts",
+    ],
+)
+def test_phrases_for_the_llm(harness: Harness, phrase: str) -> None:
+    assert harness.say(phrase) is None
+    assert harness.timers == []
+
+
+@pytest.mark.parametrize(
+    ("phrase", "reply"),
+    [
+        ("set a timer for 0 minutes", None),
+        ("set a timer for 25 hours", "Timers can be at most 24 hours long."),
+    ],
+)
+def test_unusable_durations(harness: Harness, phrase: str, reply: str | None) -> None:
+    assert harness.say(phrase) == reply
+    assert harness.timers == []
+
+
+def test_zero_duration_from_the_llm(harness: Harness) -> None:
+    with pytest.raises(ToolError, match="^A timer needs a duration.$"):
+        harness.registry.call("set_timer", {"hours": 0, "minutes": 0, "seconds": 0})
+
+
+@pytest.mark.parametrize(
+    "arguments",
+    [{"minutes": 1, "seconds": 0}, {"hours": 0, "minutes": -1, "seconds": 90}],
+)
+def test_invalid_arguments(harness: Harness, arguments: dict[str, int]) -> None:
+    with pytest.raises(ToolError, match="^Invalid arguments for set_timer"):
+        harness.registry.call("set_timer", arguments)
+
+
+def test_twenty_four_hours_is_allowed(harness: Harness) -> None:
+    assert harness.say("set a timer for 24 hours") == "Timer set for 24 hours."
+
+
+def test_finished_timers_are_announced_once(harness: Harness) -> None:
+    harness.say("set a timer for 10 minutes")
+    harness.say("set a pasta timer for 5 minutes")
+    for timer in harness.timers:
+        timer.function()
+        timer.function()
+    assert harness.announced == ["Your timer for 10 minutes is done.", "Timer done: pasta."]
+    assert harness.say("list timers") == "You have no timers running."
+
+
+@pytest.mark.parametrize(
+    "phrase",
+    [
+        "how long is left",
+        "How much time do I have left on my timer?",
+        "how long remaining on the timers",
+        "what timers do I have",
+        "which timers are running",
+        "list my timers",
+    ],
+)
+def test_list_phrases(harness: Harness, phrase: str) -> None:
+    assert harness.say(phrase) == "You have no timers running."
+
+
+def test_list_is_soonest_first_and_rounds_up(harness: Harness) -> None:
+    harness.say("set a timer for 10 minutes")
+    harness.say("set a pasta timer for 3 minutes")
+    assert harness.say("list timers") == (
+        "Your pasta timer has 3 minutes left. Your timer has 10 minutes left."
+    )
+    harness.now += 0.5
+    assert harness.say("list timers") == (
+        "Your pasta timer has 3 minutes left. Your timer has 10 minutes left."
+    )
+    harness.now += 60
+    assert harness.say("list timers") == (
+        "Your pasta timer has 2 minutes left. Your timer has 9 minutes left."
+    )
+
+
+@pytest.mark.parametrize("phrase", ["cancel the timer", "stop all timers", "clear my pasta timer"])
+def test_cancel_with_no_timers(harness: Harness, phrase: str) -> None:
+    assert harness.say(phrase) == "You have no timers running."
+
+
+@pytest.mark.parametrize(
+    ("setup", "reply"),
+    [
+        ("set a timer for 5 minutes", "Timer cancelled."),
+        ("set a pasta timer for 5 minutes", "Pasta timer cancelled."),
+    ],
+)
+def test_cancel_the_only_timer(harness: Harness, setup: str, reply: str) -> None:
+    harness.say(setup)
+    assert harness.say("cancel the timer") == reply
+    [timer] = harness.timers
+    assert timer.cancelled
+    timer.function()
+    assert harness.announced == []
+    assert harness.say("list timers") == "You have no timers running."
+
+
+def test_cancel_by_label(harness: Harness) -> None:
+    harness.say("set a pasta timer for 10 minutes")
+    harness.say("set a pasta timer for 5 minutes")
+    harness.say("set a timer for 1 minute")
+    assert harness.say("cancel the timer") == (
+        "You have 3 timers running. Tell me which one to cancel, or say cancel all timers."
+    )
+    assert harness.say("delete the egg timer") == "I can't find a egg timer."
+    assert harness.registry.call("cancel_timer", {"label": "PASTA"}) == "Pasta timer cancelled."
+    assert [timer.cancelled for timer in harness.timers] == [False, True, False]
+
+
+@pytest.mark.parametrize("phrase", ["cancel all timers", "stop all of my timers"])
+def test_cancel_all(harness: Harness, phrase: str) -> None:
+    harness.say("set a pasta timer for 10 minutes")
+    harness.say("set a timer for 1 minute")
+    assert harness.say(phrase) == "All timers cancelled."
+    assert all(timer.cancelled for timer in harness.timers)
+    assert harness.say("list timers") == "You have no timers running."
+
+
+def test_close_cancels_all(harness: Harness) -> None:
+    harness.say("set a timer for 1 minute")
+    harness.registry.close()
+    [timer] = harness.timers
+    assert timer.cancelled
+    timer.function()
+    assert harness.announced == []
+
+
+def test_announce_may_use_the_service() -> None:
+    replies: list[str] = []
+    created: list[FakeTimer] = []
+
+    def make_timer(interval: float, function: Callable[[], None]) -> FakeTimer:
+        created.append(FakeTimer(interval, function))
+        return created[-1]
+
+    service = timers.TimerService(
+        lambda text: replies.append(service.list_timers(timers.ListTimersArgs())),
+        lambda: 0.0,
+        make_timer,
+    )
+    service.set_timer(timers.SetTimerArgs(hours=0, minutes=1, seconds=0))
+    created[0].function()
+    assert replies == ["You have no timers running."]
+
+
+def test_create_plugin() -> None:
+    plugin = timers.create_plugin(PluginContext(announce=lambda text: None))
+    assert [tool.name for tool in plugin.tools] == ["set_timer", "list_timers", "cancel_timer"]
+    plugin.close()
+
+
+@pytest.mark.parametrize(
+    ("text", "seconds"),
+    [
+        ("half an hour", 1800),
+        ("ninety seconds", 90),
+        ("twenty five minutes", 1500),
+        ("2 and a half minutes", 150),
+        ("1.5 hours", 5400),
+        ("1 hour 5 minutes 3 seconds", 3903),
+        ("sixteen minutes", 960),
+        ("0 minutes", None),
+        ("10", None),
+        ("10 minutes ago", None),
+    ],
+)
+def test_parse_duration(text: str, seconds: int | None) -> None:
+    assert parse_duration(text) == seconds
+
+
+@pytest.mark.parametrize(
+    ("seconds", "text"),
+    [
+        (5400, "1 hour and 30 minutes"),
+        (3903, "1 hour, 5 minutes and 3 seconds"),
+        (1, "1 second"),
+        (0, "0 seconds"),
+    ],
+)
+def test_format_duration(seconds: int, text: str) -> None:
+    assert format_duration(seconds) == text
