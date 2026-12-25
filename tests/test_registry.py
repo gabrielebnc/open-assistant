@@ -7,7 +7,15 @@ import pytest
 from pydantic import BaseModel
 
 import openassist.registry
-from openassist.contracts import Intent, Plugin, PluginContext, PluginFactory, Tool, ToolError
+from openassist.contracts import (
+    Examples,
+    Intent,
+    Plugin,
+    PluginContext,
+    PluginFactory,
+    Tool,
+    ToolError,
+)
 from openassist.registry import ToolRegistry, load_plugins
 
 
@@ -30,6 +38,10 @@ def make_intent(tool: str) -> Intent:
     return Intent(tool, re.compile(tool), lambda match: {})
 
 
+def make_examples(tool: str) -> Examples:
+    return Examples(tool, (f"do {tool}",), lambda utterance: {})
+
+
 def test_intents_keep_registration_order() -> None:
     registry = ToolRegistry()
     first, second, third = make_intent("a"), make_intent("b"), make_intent("b")
@@ -38,12 +50,30 @@ def test_intents_keep_registration_order() -> None:
     assert registry.intents == (first, second, third)
 
 
+def test_examples_keep_registration_order() -> None:
+    registry = ToolRegistry()
+    first, second = make_examples("a"), make_examples("b")
+    registry.add_plugin(Plugin("one", (make_tool("a"),), examples=(first,)))
+    registry.add_plugin(Plugin("two", (make_tool("b"),), examples=(second,)))
+    assert registry.examples == (first, second)
+
+
+def test_is_evidence() -> None:
+    registry = ToolRegistry()
+    source = Tool("source", "Source", EchoArgs, echo, evidence=True)
+    registry.add_plugin(Plugin("p", (make_tool("a"), source)))
+    assert registry.is_evidence("source")
+    assert not registry.is_evidence("a")
+    assert not registry.is_evidence("missing")
+
+
 @pytest.mark.parametrize(
     "plugin",
     [
         Plugin("taken", (make_tool("new"), make_tool("echo"))),
         Plugin("twice", (make_tool("new"), make_tool("new"))),
         Plugin("foreign", (make_tool("new"),), (make_intent("new"), make_intent("echo"))),
+        Plugin("example", (make_tool("new"),), examples=(make_examples("echo"),)),
     ],
 )
 def test_rejected_plugin_changes_nothing(plugin: Plugin) -> None:
@@ -51,12 +81,15 @@ def test_rejected_plugin_changes_nothing(plugin: Plugin) -> None:
     registry = ToolRegistry()
     registry.add_plugin(Plugin("base", (make_tool(),)))
     schemas = registry.schemas()
-    rejected = Plugin(plugin.name, plugin.tools, plugin.intents, lambda: closed.append("x"))
+    rejected = Plugin(
+        plugin.name, plugin.tools, plugin.intents, lambda: closed.append("x"), plugin.examples
+    )
     with pytest.raises(ValueError):
         registry.add_plugin(rejected)
     registry.close()
     assert registry.schemas() == schemas
     assert registry.intents == ()
+    assert registry.examples == ()
     assert closed == []
 
 

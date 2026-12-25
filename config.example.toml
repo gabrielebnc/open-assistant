@@ -22,6 +22,12 @@ timeout_seconds = 60.0
 # Earlier questions are remembered for this many seconds after the last reply.
 history_seconds = 300.0
 
+[light]
+# Recognize simple requests in other words with a small model, before asking the LLM.
+enabled = true
+# How sure it must be, between 0 and 1. Lower values answer more requests, but make more mistakes.
+threshold = 0.6
+
 [speech]
 # Wake word: "hey_jarvis", "hey_mycroft", "okay_nabu" or "alexa".
 wake_word = "hey_jarvis"
