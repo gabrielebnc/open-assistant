@@ -307,12 +307,21 @@ _AFTER_DURATION = re.compile(
     r"(?:on the clock|for me|from now|(?:have|has) (?:passed|gone by)|(?:are|is) (?:up|over))?"
 )
 _TOO_VAGUE = frozenset({"add", "give me", "i need", "make it"})
-# The only forms that cancel. A longer request may hold a condition or an exception.
+# The only forms that cancel: a known verb, then the timers. A longer request may hold a condition
+# or an exception, and another verb may ask for the opposite, as in "leave the timer".
+_ASK_TO_CANCEL = (
+    r"(?:(?:actually|just|no|oh|ok|okay|well|let's|you can|i want(?: you)? to|i'd like(?: you)? to"
+    r"|i need you to) )*"
+    r"(?:abort|cancel|clear|delete|dismiss|ditch|drop|end|forget(?: about)?|get rid of|kill"
+    r"|never ?mind|remove|scrap|stop|shut down|(?:shut|switch|turn)(?: off|(?=.* off$))"
+    r"|i (?:don't|do not|no longer) (?:need|want)|i changed my mind about)"
+)
 _CANCEL_ALL = re.compile(
-    r".*\b(?:all|both|every|my|the|these|those)(?: of)?(?: my| the| these| those)? timers?"
+    rf"{_ASK_TO_CANCEL} (?:all|both|every|my|the|these|those)(?: of)?(?: my| the| these| those)?"
+    r" timers?(?: off| any ?more)?"
 )
 _CANCEL_ONE = re.compile(
-    r".*\b(?:the|my|that|this|a|an)(?: (?P<name>[a-z]+))? timer"
+    rf"{_ASK_TO_CANCEL} (?:the|my|that|this)(?: (?P<name>[a-z]+))? timer"
     r"(?: off| any ?more| for (?:the|my) (?P<purpose>[a-z]+))?"
 )
 _NOT_A_CANCELLATION = re.compile(

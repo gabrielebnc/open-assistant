@@ -199,6 +199,10 @@ FOR_THE_LLM = (
     "How do I set a timer for 5 minutes?",
     "Remind me about the meeting in 20 minutes",
     "Is today a holiday?",
+    "Dont turn off the timer",
+    "You shouldn't cancel the timer",
+    "Leave all my timers",
+    "Replace the timer",
 )
 
 
