@@ -3,8 +3,9 @@
 openassist is a voice assistant that runs on your own computer. It listens for a wake word,
 answers by voice, and uses only open-source software. No paid model or LLM API is used.
 
-It answers simple requests, such as the time, the date and timers, without a language model. Other
-requests go to a small local language model, which can call tools. The first tool is web search.
+It answers simple requests, such as the time, the date and timers, without a language model. Fixed
+phrases are matched directly, and a very small model recognizes other wordings. Other requests go to
+a small local language model, which can call tools. The first tool is web search.
 Tools are plugins, so a new tool, such as mail or a calendar, is added without changing the core.
 
 ## Install
@@ -30,7 +31,7 @@ Run these in order. Step 1 keeps running in its own terminal while the assistant
    scripts/run-llm.sh
    ```
 
-2. Download the speech models and voices. This is needed once.
+2. Download the speech models, the voice and the light model (23 MB). This is needed once.
 
    ```sh
    openassist setup
@@ -73,11 +74,18 @@ This works with no language model running.
 
 ## What works without the language model
 
-These requests are matched by phrases, so they are fast and need no model:
+These requests are answered in a few milliseconds:
 
-- The time and the date, for example "what time is it" or "what day is it today".
+- The time and the date, for example "what time is it", "what time is it in Tokyo" or "what day is it
+  today".
 - Timers, for example "set a timer for 10 minutes for the pasta", "how long is left" and
   "cancel all timers".
+
+Common wordings are matched by phrases. Other wordings, such as "got the time?" or "wake me up in half
+an hour", are recognized by the light model, which runs inside openassist and needs about 100 MB of
+memory. When it is not sure, the request goes to the language model. The `[light]` section of the
+configuration turns it off or changes how sure it must be. `openassist --verbose text` shows what it
+decides for each request.
 
 Everything else, including web search, needs the language model server. If it is not running, the
 assistant says that it cannot reach its language model.
@@ -106,9 +114,10 @@ The wake word is set in `[speech]`:
 microphone -> wake word -> recorder (VAD) -> speech to text
                                                  |
                                              Assistant           (central manager)
-                                              |       |
-                          tier 1: IntentRouter       tier 2: LLMAgent -> llama-server
-                                              |       |
+                                           |     |     |
+                       tier 1: IntentRouter      |     tier 3: LLMAgent -> llama-server
+                                           | tier 2: LightRouter
+                                           |     |     |
                                             ToolRegistry
                                               |
                               plugins: clock, timers, web_search, ...
@@ -119,9 +128,11 @@ speaker <- text to speech <- reply / timer announcement
 - `contracts.py` holds the shared types. Modules depend on it, not on each other.
 - `Assistant` asks each tier in turn. A tier returns nothing when it cannot answer, and the next
   tier tries.
-- `IntentRouter` matches phrases that a plugin supplies. `LLMAgent` sends the request to the
-  language model, which picks a tool.
-- Both tiers call tools through one `ToolRegistry`, so each tool is written once.
+- `IntentRouter` matches phrases that a plugin supplies. `LightRouter` compares the meaning of the
+  request with example requests that a plugin supplies. `LLMAgent` sends the request to the language
+  model, which picks a tool.
+- All tiers call tools through one `ToolRegistry`, so each tool is written once.
+- The first two tiers report their answers to `LLMAgent`, so that "and in London?" works after them.
 - Plugins are found through the Python entry point group `openassist.plugins`.
 
 ## Writing a plugin
@@ -173,6 +184,21 @@ configuration file:
 enabled_plugins = ["clock", "timers", "web_search", "dice"]
 ```
 
+To let the light model recognize other wordings, write example requests and pass them to the plugin
+with `Plugin(..., examples=(ROLL_EXAMPLES,))`:
+
+```python
+ROLL_EXAMPLES = Examples(
+    "roll_die",
+    ("roll a die", "throw the dice", "give me a random roll", "roll for me"),
+    lambda utterance: {},
+)
+```
+
+`Examples` is in `openassist.contracts`. Give 10 to 25 varied requests per tool. The function gets the
+request in lower case without punctuation. It returns the arguments, or `None` to pass the request on
+to the language model.
+
 Rules for plugins:
 
 - A tool handler returns a sentence that can be spoken. Raise `ToolError` with a sentence when the
@@ -183,6 +209,8 @@ Rules for plugins:
   is removed.
 - A tool that waits on the network should set `slow=True`, so the assistant says that it is looking
   something up.
+- A tool that returns information from elsewhere should set `evidence=True`. If the answer of the
+  language model holds names or numbers that are not in the result, the assistant says so.
 - Plugin settings come from `[plugin_settings.<name>]` in the configuration file.
 
 ## Using Ollama instead of llama-server
@@ -223,7 +251,8 @@ If the SearXNG request fails, the assistant falls back to `ddgs`.
 - Web search sends your query to public search engines.
 - Search can fail. The assistant then says that search is unavailable.
 - Answers from web search can be wrong. The small language model only sees short extracts of the
-  pages.
+  pages. The assistant says "I could not confirm this" when an answer holds names or numbers that are
+  not in the extracts, but it cannot notice a wrong choice among those that are.
 - Timers are lost when the program stops.
 - The assistant cannot be interrupted while it is speaking. It does not listen while it speaks or
   thinks.
@@ -237,5 +266,5 @@ If the SearXNG request fails, the assistant falls back to `ddgs`.
 .venv/bin/ruff check . && .venv/bin/ruff format --check . && .venv/bin/mypy && .venv/bin/pytest
 ```
 
-Tests do not use the network, the microphone, the speaker or the speech models. Tests that do use
-the speech models are marked `models` and run with `.venv/bin/pytest -m models`.
+Tests do not use the network, the microphone, the speaker or the models. Tests that do use the speech
+models or the light model are marked `models` and run with `.venv/bin/pytest -m models`.
