@@ -1,8 +1,11 @@
 """The speech modules with their real models, on synthesized speech."""
 
+import subprocess
+import sys
 from collections import deque
 from collections.abc import Callable
 from datetime import datetime
+from pathlib import Path
 
 import numpy as np
 import pytest
@@ -188,3 +191,26 @@ def test_other_speech_does_not_wake(
 
 def test_silence_is_transcribed_as_nothing(transcriber: WhisperTranscriber) -> None:
     assert transcriber.transcribe(np.zeros(2 * SAMPLE_RATE, dtype=np.int16)) == ""
+
+
+def test_run_reports_a_damaged_model(tmp_path: Path) -> None:
+    """Runs in its own process, because the wake word library can crash Python here."""
+    model = tmp_path / "whisper" / "ggml-base.en.bin"
+    model.parent.mkdir()
+    model.write_bytes(b"x")
+    config = tmp_path / "config.toml"
+    config.write_text(f"data_dir = '{tmp_path}'\n", encoding="utf-8")
+    program = "import sys; from openassist.cli import main; sys.exit(main(sys.argv[1:]))"
+
+    result = subprocess.run(
+        [sys.executable, "-c", program, "--config", str(config), "run"],
+        capture_output=True,
+        text=True,
+        timeout=60,
+    )
+
+    assert result.returncode == 1
+    assert result.stderr == (
+        f"Could not load the speech models: {model} is not a Whisper model. "
+        "Delete it and run: openassist setup\n"
+    )
