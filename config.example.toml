@@ -1,0 +1,43 @@
+# Example configuration for openassist.
+# Copy it to ~/.config/openassist/config.toml, or pass it with --config.
+# Every value below is the default. Remove a line to keep the default.
+
+# Where models, voices and other downloaded files are kept.
+# Default: ~/.local/share/openassist (commented out because TOML does not expand "~").
+# data_dir = "~/.local/share/openassist"
+
+# Plugins to load, by name. Available: clock, timers, web_search.
+enabled_plugins = ["clock", "timers", "web_search"]
+
+[llm]
+# OpenAI-compatible server. llama-server (scripts/run-llm.sh) listens here.
+base_url = "http://127.0.0.1:8642/v1"
+# Model name sent to the server. llama-server ignores it.
+model = "local"
+# Sampling temperature. Lower values give more predictable answers.
+temperature = 0.2
+# Longest reply the model may write, in tokens.
+max_tokens = 300
+# How long to wait for the server before giving up, in seconds.
+timeout_seconds = 60.0
+# Earlier questions are remembered for this many seconds after the last reply.
+history_seconds = 300.0
+
+[speech]
+# Wake word: "hey_jarvis", "hey_mycroft", "okay_nabu" or "alexa".
+wake_word = "hey_jarvis"
+# Detection threshold between 0 and 1. Raise it to reduce false triggers.
+wake_cutoff = 0.8
+# Whisper speech recognition model, downloaded by "openassist setup".
+stt_model = "base.en"
+# Piper voice, downloaded by "openassist setup".
+tts_voice = "en_US-ljspeech-medium"
+
+# Settings for plugins, one table per plugin. Only the web_search plugin has settings.
+# [plugin_settings.web_search]
+# Base URL of a self-hosted SearXNG. Empty means only the ddgs backend is used.
+# searxng_url = "http://127.0.0.1:8080"
+# Number of results read from the search (1 to 10).
+# max_results = 3
+# Time limit for each search request, in seconds.
+# timeout_seconds = 5.0
