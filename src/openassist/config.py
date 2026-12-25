@@ -2,9 +2,9 @@
 
 import tomllib
 from pathlib import Path
-from typing import Any, Literal
+from typing import Annotated, Any, Literal
 
-from pydantic import BaseModel, ConfigDict, Field
+from pydantic import AfterValidator, BaseModel, ConfigDict, Field
 
 DEFAULT_CONFIG_PATH = Path("~/.config/openassist/config.toml").expanduser()
 DEFAULT_DATA_DIR = Path("~/.local/share/openassist").expanduser()
@@ -31,7 +31,7 @@ class SpeechConfig(_Section):
 
 
 class Config(_Section):
-    data_dir: Path = DEFAULT_DATA_DIR
+    data_dir: Annotated[Path, AfterValidator(Path.expanduser)] = DEFAULT_DATA_DIR
     enabled_plugins: tuple[str, ...] = ("clock", "timers", "web_search")
     llm: LLMConfig = LLMConfig()
     speech: SpeechConfig = SpeechConfig()

@@ -41,3 +41,14 @@ def test_wake_cutoff_out_of_range_is_rejected(tmp_path: Path) -> None:
 def test_explicit_missing_path_raises(tmp_path: Path) -> None:
     with pytest.raises(FileNotFoundError):
         load_config(tmp_path / "missing.toml")
+
+
+def test_data_dir_tilde_is_expanded(tmp_path: Path) -> None:
+    path = tmp_path / "config.toml"
+    path.write_text('data_dir = "~/models"\n', encoding="utf-8")
+    assert load_config(path).data_dir == Path.home() / "models"
+
+
+def test_example_config_matches_defaults() -> None:
+    example = Path(__file__).parent.parent / "config.example.toml"
+    assert load_config(example) == Config()
