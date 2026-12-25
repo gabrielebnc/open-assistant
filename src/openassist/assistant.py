@@ -1,7 +1,7 @@
 """The central manager: passes each request through the tiers of understanding."""
 
 import logging
-from collections.abc import Sequence
+from collections.abc import Callable, Sequence
 
 from openassist.contracts import LLMUnavailableError, Responder
 from openassist.intents import normalize
@@ -14,14 +14,33 @@ LLM_UNAVAILABLE = "I can't reach my language model right now."
 FAILED = "Sorry, something went wrong."
 
 
+def _no_op(speaker: str, text: str) -> None:
+    return None
+
+
 class Assistant:
     """Answers a request with the first tier that can. It never raises for a failed request."""
 
-    def __init__(self, responders: Sequence[Responder]) -> None:
+    def __init__(
+        self,
+        responders: Sequence[Responder],
+        on_message: Callable[[str, str], None] = _no_op,
+    ) -> None:
         self._responders = tuple(responders)
+        self._on_message = on_message
 
     def handle(self, text: str) -> str:
-        """Return the reply to speak, or an empty string to say nothing."""
+        """Return the reply to speak, or an empty string to say nothing.
+
+        `on_message` gets the speaker, "user" or "assistant", and what was said.
+        """
+        self._on_message("user", text)
+        reply = self._answer(text)
+        if reply:
+            self._on_message("assistant", reply)
+        return reply
+
+    def _answer(self, text: str) -> str:
         try:
             utterance = normalize(text)
             if not utterance or utterance in SILENCING_PHRASES:

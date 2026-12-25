@@ -9,6 +9,8 @@ from typing import Self
 from openassist.assistant import Assistant
 from openassist.config import Config
 from openassist.contracts import Responder
+from openassist.display.conversation import Conversation
+from openassist.display.server import DisplayServer
 from openassist.intents import IntentRouter
 from openassist.light.encoder import SentenceEncoder, light_model_is_ready
 from openassist.light.router import LightRouter
@@ -26,9 +28,16 @@ def light_model_dir(config: Config) -> Path:
 class App:
     """A composed assistant. Leaving the context closes its plugins and its chat client."""
 
-    def __init__(self, assistant: Assistant, registry: ToolRegistry, client: ChatClient) -> None:
+    def __init__(
+        self,
+        assistant: Assistant,
+        registry: ToolRegistry,
+        client: ChatClient,
+        display: DisplayServer | None = None,
+    ) -> None:
         self.assistant = assistant
         self.registry = registry
+        self.display = display
         self._client = client
 
     def __enter__(self) -> Self:
@@ -41,17 +50,42 @@ class App:
         traceback: TracebackType | None,
     ) -> None:
         try:
+            if self.display:
+                self.display.close()
             self.registry.close()
         finally:
             self._client.close()
+
+
+def _serve_panels(
+    config: Config, registry: ToolRegistry, conversation: Conversation
+) -> DisplayServer | None:
+    """Start the server for displays. The assistant also works without it."""
+    if config.display.mode == "off":
+        return None
+    try:
+        return DisplayServer([*registry.panels, conversation.panel()], config.display.port)
+    except OSError as error:
+        logger.warning(
+            "No display: port %d cannot be used (%s). Is the assistant already running?",
+            config.display.port,
+            error,
+        )
+        return None
 
 
 def build_app(
     config: Config, *, announce: Callable[[str], None], on_slow_tool: Callable[[], None]
 ) -> App:
     """Load the enabled plugins and connect the tiers to them."""
+    conversation = Conversation()
+
+    def announce_and_show(text: str) -> None:
+        conversation.add("assistant", text)
+        announce(text)
+
     registry = load_plugins(
-        config.enabled_plugins, config.plugin_settings, announce, config.data_dir
+        config.enabled_plugins, config.plugin_settings, announce_and_show, config.data_dir
     )
     client = ChatClient(config.llm)
     agent = LLMAgent(
@@ -75,4 +109,5 @@ def build_app(
             )
         else:
             logger.warning("The light model is missing or damaged. Run: openassist setup")
-    return App(Assistant([*tiers, agent]), registry, client)
+    assistant = Assistant([*tiers, agent], conversation.add)
+    return App(assistant, registry, client, _serve_panels(config, registry, conversation))
