@@ -398,6 +398,7 @@ def test_answer_after_a_failed_search_is_unconfirmed() -> None:
         ("François Hollande led France.", "Francois HOLLANDE, France", []),
         ("Before Macron it was George VI, in 1936.", "Macron", ["George", "VI", "1936"]),
         ("However, they won 4-2.", "4 to 2", []),
+        ("I couldn't find it. Please try again later.", "", []),
     ],
 )
 def test_unsupported(answer: str, sources: str, missing: list[str]) -> None:
