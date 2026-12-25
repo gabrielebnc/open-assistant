@@ -209,6 +209,22 @@ def test_cancel_phrases_for_one_timer(harness: Harness, phrase: str) -> None:
     assert timer.cancelled
 
 
+@pytest.mark.parametrize(
+    ("duration", "phrase"),
+    [
+        ("30 seconds", "cancel the 30 second timer"),
+        ("90 minutes", "cancel the 1 hour and 30 minute timer"),
+    ],
+)
+def test_cancel_by_duration_with_second_or_and(
+    harness: Harness, duration: str, phrase: str
+) -> None:
+    harness.say(f"set a timer for {duration}")
+    harness.say("set a timer for 10 minutes")
+    assert harness.say(phrase) == "Timer cancelled."
+    assert [timer.cancelled for timer in harness.timers] == [True, False]
+
+
 @pytest.mark.parametrize("phrase", ["cancel my timers", "cancel the timers"])
 def test_cancel_plural_phrases(harness: Harness, phrase: str) -> None:
     harness.say("set a timer for 10 minutes")
