@@ -247,12 +247,16 @@ def _check_plugins(config: Config) -> bool:
     loaded = True
     for name in config.enabled_plugins:
         # One at a time, because a plugin that fails to start is only skipped.
-        registry = load_plugins([name], config.plugin_settings, _ignore_announcement)
+        registry = load_plugins(
+            [name], config.plugin_settings, _ignore_announcement, config.data_dir
+        )
         loaded = loaded and bool(registry.schemas())
         registry.close()
     if loaded:
         # Together, to find tools that two plugins both define.
-        load_plugins(config.enabled_plugins, config.plugin_settings, _ignore_announcement).close()
+        load_plugins(
+            config.enabled_plugins, config.plugin_settings, _ignore_announcement, config.data_dir
+        ).close()
     return loaded
 
 

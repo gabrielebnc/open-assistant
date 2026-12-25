@@ -1,6 +1,8 @@
 import logging
 import re
 from collections.abc import Callable
+from dataclasses import replace
+from pathlib import Path
 from typing import Any
 
 import pytest
@@ -10,6 +12,7 @@ import openassist.registry
 from openassist.contracts import (
     Examples,
     Intent,
+    Panel,
     Plugin,
     PluginContext,
     PluginFactory,
@@ -42,6 +45,10 @@ def make_examples(tool: str) -> Examples:
     return Examples(tool, (f"do {tool}",), lambda utterance: {})
 
 
+def make_panel(name: str) -> Panel:
+    return Panel(name, name.title(), "list", lambda: {"items": []})
+
+
 def test_intents_keep_registration_order() -> None:
     registry = ToolRegistry()
     first, second, third = make_intent("a"), make_intent("b"), make_intent("b")
@@ -56,6 +63,14 @@ def test_examples_keep_registration_order() -> None:
     registry.add_plugin(Plugin("one", (make_tool("a"),), examples=(first,)))
     registry.add_plugin(Plugin("two", (make_tool("b"),), examples=(second,)))
     assert registry.examples == (first, second)
+
+
+def test_panels_keep_registration_order() -> None:
+    registry = ToolRegistry()
+    first, second, third = make_panel("b"), make_panel("a"), make_panel("c")
+    registry.add_plugin(Plugin("one", (), panels=(first,)))
+    registry.add_plugin(Plugin("two", (), panels=(second, third)))
+    assert registry.panels == (first, second, third)
 
 
 def test_is_evidence() -> None:
@@ -74,22 +89,24 @@ def test_is_evidence() -> None:
         Plugin("twice", (make_tool("new"), make_tool("new"))),
         Plugin("foreign", (make_tool("new"),), (make_intent("new"), make_intent("echo"))),
         Plugin("example", (make_tool("new"),), examples=(make_examples("echo"),)),
+        Plugin("panel", (make_tool("new"),), panels=(make_panel("new"), make_panel("base"))),
+        Plugin("panels", (make_tool("new"),), panels=(make_panel("new"), make_panel("new"))),
     ],
 )
 def test_rejected_plugin_changes_nothing(plugin: Plugin) -> None:
     closed: list[str] = []
     registry = ToolRegistry()
-    registry.add_plugin(Plugin("base", (make_tool(),)))
+    base = make_panel("base")
+    registry.add_plugin(Plugin("base", (make_tool(),), panels=(base,)))
     schemas = registry.schemas()
-    rejected = Plugin(
-        plugin.name, plugin.tools, plugin.intents, lambda: closed.append("x"), plugin.examples
-    )
+    rejected = replace(plugin, close=lambda: closed.append("x"))
     with pytest.raises(ValueError):
         registry.add_plugin(rejected)
     registry.close()
     assert registry.schemas() == schemas
     assert registry.intents == ()
     assert registry.examples == ()
+    assert registry.panels == (base,)
     assert closed == []
 
 
@@ -213,9 +230,10 @@ def test_load_plugins_loads_enabled_ones_with_context(monkeypatch: pytest.Monkey
         FakeEntryPoint("off", RuntimeError("must not load")),
     )
     said: list[str] = []
-    registry = load_plugins(["b", "a"], {"a": {"key": 1}}, said.append)
+    registry = load_plugins(["b", "a"], {"a": {"key": 1}}, said.append, Path("data"))
     assert [intent.tool for intent in registry.intents] == ["b", "a"]
     assert [context.settings for context in contexts] == [{}, {"key": 1}]
+    assert [context.data_dir for context in contexts] == [Path("data")] * 2
     contexts[0].announce("hello")
     assert said == ["hello"]
 
@@ -228,7 +246,7 @@ def test_load_plugins_rejects_unknown_names(monkeypatch: pytest.MonkeyPatch) -> 
         FakeEntryPoint("a", factory_for("a", contexts)),
     )
     with pytest.raises(ValueError, match=r"Unknown plugins: nope\. Available plugins: a, b"):
-        load_plugins(["a", "nope"], {}, print)
+        load_plugins(["a", "nope"], {}, print, Path())
     assert contexts == []
 
 
@@ -244,7 +262,7 @@ def test_load_plugins_skips_a_broken_plugin(
         FakeEntryPoint("broken", ImportError("boom") if fails_on_load else create),
         FakeEntryPoint("a", factory_for("a", [])),
     )
-    registry = load_plugins(["broken", "a"], {}, print)
+    registry = load_plugins(["broken", "a"], {}, print, Path())
     assert [intent.tool for intent in registry.intents] == ["a"]
     assert "broken" in caplog.text
     assert caplog.records[0].exc_info is not None
@@ -259,4 +277,4 @@ def test_load_plugins_does_not_catch_registration_errors(
         FakeEntryPoint("b", factory_for("same", [])),
     )
     with pytest.raises(ValueError, match="already registered"):
-        load_plugins(["a", "b"], {}, print)
+        load_plugins(["a", "b"], {}, print, Path())

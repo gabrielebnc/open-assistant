@@ -1,5 +1,6 @@
 from collections.abc import Callable
 from datetime import datetime
+from pathlib import Path
 
 import pytest
 
@@ -340,8 +341,29 @@ def test_announce_may_use_the_service() -> None:
     assert replies == ["You have no timers running."]
 
 
+def test_panel(harness: Harness) -> None:
+    panel = next(panel for panel in harness.registry.panels if panel.name == "timers")
+    assert (panel.title, panel.kind) == ("Timers", "timers")
+    assert panel.read() == {"timers": []}
+    harness.say("set a timer for 10 minutes for the pasta")
+    harness.say("set a timer for 5 minutes")
+    assert panel.read() == {
+        "timers": [
+            {"label": "", "seconds": 300, "seconds_left": 300},
+            {"label": "pasta", "seconds": 600, "seconds_left": 600},
+        ]
+    }
+    harness.now += 100.5
+    assert panel.read() == {
+        "timers": [
+            {"label": "", "seconds": 300, "seconds_left": 200},
+            {"label": "pasta", "seconds": 600, "seconds_left": 500},
+        ]
+    }
+
+
 def test_create_plugin() -> None:
-    plugin = timers.create_plugin(PluginContext(announce=lambda text: None))
+    plugin = timers.create_plugin(PluginContext(announce=lambda text: None, data_dir=Path()))
     assert [tool.name for tool in plugin.tools] == ["set_timer", "list_timers", "cancel_timer"]
     plugin.close()
 

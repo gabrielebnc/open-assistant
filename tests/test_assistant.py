@@ -81,7 +81,9 @@ def test_unexpected_error(caplog: pytest.LogCaptureFixture) -> None:
     assert record.exc_info[1] is responder.error
 
 
-def test_built_app_without_a_language_model(monkeypatch: pytest.MonkeyPatch) -> None:
+def test_built_app_without_a_language_model(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
     closed: list[ChatClient] = []
     close = ChatClient.close
 
@@ -91,7 +93,9 @@ def test_built_app_without_a_language_model(monkeypatch: pytest.MonkeyPatch) -> 
 
     monkeypatch.setattr(ChatClient, "close", record_close)
     config = Config(
-        light=LightConfig(enabled=False), llm=LLMConfig(base_url="http://127.0.0.1:1/v1")
+        data_dir=tmp_path,
+        light=LightConfig(enabled=False),
+        llm=LLMConfig(base_url="http://127.0.0.1:1/v1"),
     )
     announced: list[str] = []
     slow: list[bool] = []

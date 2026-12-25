@@ -38,6 +38,14 @@ def test_wake_cutoff_out_of_range_is_rejected(tmp_path: Path) -> None:
         load_config(path)
 
 
+@pytest.mark.parametrize("line", ['mode = "fullscreen"', "port = 0"])
+def test_bad_display_setting_is_rejected(tmp_path: Path, line: str) -> None:
+    path = tmp_path / "config.toml"
+    path.write_text(f"[display]\n{line}\n", encoding="utf-8")
+    with pytest.raises(ValidationError):
+        load_config(path)
+
+
 def test_explicit_missing_path_raises(tmp_path: Path) -> None:
     with pytest.raises(FileNotFoundError):
         load_config(tmp_path / "missing.toml")

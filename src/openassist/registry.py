@@ -3,6 +3,7 @@
 import logging
 from collections.abc import Callable, Mapping, Sequence
 from importlib.metadata import entry_points
+from pathlib import Path
 from typing import Any
 
 from pydantic import ValidationError
@@ -10,6 +11,7 @@ from pydantic import ValidationError
 from openassist.contracts import (
     Examples,
     Intent,
+    Panel,
     Plugin,
     PluginContext,
     PluginFactory,
@@ -28,6 +30,7 @@ class ToolRegistry:
         self._tools: dict[str, Tool] = {}
         self._intents: list[Intent] = []
         self._examples: list[Examples] = []
+        self._panels: dict[str, Panel] = {}
 
     def add_plugin(self, plugin: Plugin) -> None:
         """Register a plugin, or raise ValueError and leave the registry unchanged."""
@@ -43,10 +46,16 @@ class ToolRegistry:
                     f"Plugin {plugin.name}: an intent or example names {name}, "
                     "which is not one of its tools"
                 )
+        panels: dict[str, Panel] = {}
+        for panel in plugin.panels:
+            if panel.name in self._panels or panel.name in panels:
+                raise ValueError(f"Plugin {plugin.name}: panel {panel.name} is already registered")
+            panels[panel.name] = panel
         self._plugins.append(plugin)
         self._tools.update(tools)
         self._intents.extend(plugin.intents)
         self._examples.extend(plugin.examples)
+        self._panels.update(panels)
 
     @property
     def intents(self) -> tuple[Intent, ...]:
@@ -55,6 +64,10 @@ class ToolRegistry:
     @property
     def examples(self) -> tuple[Examples, ...]:
         return tuple(self._examples)
+
+    @property
+    def panels(self) -> tuple[Panel, ...]:
+        return tuple(self._panels.values())
 
     def schemas(self) -> list[dict[str, Any]]:
         """Describe the tools in the function-calling format of the LLM."""
@@ -111,6 +124,7 @@ def load_plugins(
     enabled: Sequence[str],
     settings: Mapping[str, Mapping[str, Any]],
     announce: Callable[[str], None],
+    data_dir: Path,
 ) -> ToolRegistry:
     """Build a registry from the enabled entry points. A plugin that fails to start is skipped."""
     available = {entry.name: entry for entry in entry_points(group="openassist.plugins")}
@@ -124,7 +138,7 @@ def load_plugins(
     for name in enabled:
         try:
             factory: PluginFactory = available[name].load()
-            context = PluginContext(announce=announce, settings=settings.get(name, {}))
+            context = PluginContext(announce, data_dir, settings.get(name, {}))
             plugin = factory(context)
         except Exception:
             logger.exception("Could not load plugin %s", name)
