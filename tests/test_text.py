@@ -26,6 +26,8 @@ from openassist.text import clean_for_speech
         ("2 * 3 is 6, and snake_case stays.", "2 * 3 is 6, and snake_case stays."),
         ("  Too   many\n\n spaces\t here.  ", "Too many spaces here."),
         ("<think>only thoughts</think>", ""),
+        ("Paris. <think>Let me", "Paris."),
+        ("<think>\nstill thinking", ""),
         ("", ""),
     ],
 )

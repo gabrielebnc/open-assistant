@@ -9,7 +9,7 @@ from pydantic import BaseModel
 
 from openassist.config import LLMConfig
 from openassist.contracts import LLMUnavailableError, Plugin, Tool, ToolError
-from openassist.llm.agent import SYSTEM_PROMPT, LLMAgent
+from openassist.llm.agent import REMINDER, SYSTEM_PROMPT, LLMAgent
 from openassist.llm.client import ChatClient
 from openassist.registry import ToolRegistry
 
@@ -67,6 +67,11 @@ def result(call_id: str, content: str) -> dict[str, Any]:
 
 def user(content: str) -> dict[str, Any]:
     return {"role": "user", "content": content}
+
+
+def asked(content: str) -> dict[str, Any]:
+    """The current request, as the agent sends it."""
+    return user(content + REMINDER)
 
 
 def ok(message: Any) -> httpx.Response:
@@ -139,6 +144,19 @@ def test_client_request(base_url: str) -> None:
     ]
 
 
+def test_client_ignores_the_environment(monkeypatch: pytest.MonkeyPatch) -> None:
+    options: list[dict[str, Any]] = []
+
+    class RecordingClient(httpx.Client):
+        def __init__(self, **kwargs: Any) -> None:
+            options.append(kwargs)
+            super().__init__(**kwargs)
+
+    monkeypatch.setattr(httpx, "Client", RecordingClient)
+    ChatClient(LLMConfig()).close()
+    assert [kwargs["trust_env"] for kwargs in options] == [False]
+
+
 def refuse(request: httpx.Request) -> httpx.Response:
     raise httpx.ConnectError("refused", request=request)
 
@@ -169,7 +187,7 @@ def test_unusable_server(handler: Handler) -> None:
 def test_direct_answer() -> None:
     server = Server(says("**Hello** there."))
     assert make_agent(server).respond("hi") == "Hello there."
-    assert server.requests[0]["messages"] == [SYSTEM, user("hi")]
+    assert server.requests[0]["messages"] == [SYSTEM, asked("hi")]
     assert server.requests[0]["tools"] == make_registry().schemas()
     assert server.requests[0]["tool_choice"] == "auto"
 
@@ -185,8 +203,8 @@ def test_one_tool_call() -> None:
     server = Server(request, says("Done."))
     assert make_agent(server).respond("go") == "Done."
     assert [body["messages"] for body in server.requests] == [
-        [SYSTEM, user("go")],
-        [SYSTEM, user("go"), request, result("c1", "echo a")],
+        [SYSTEM, asked("go")],
+        [SYSTEM, asked("go"), request, result("c1", "echo a")],
     ]
 
 
@@ -256,16 +274,33 @@ def test_slow_tool_is_announced_once_per_request() -> None:
     assert events == ["request", "slow", "request"]
 
 
-def test_history_is_kept_without_tool_messages_and_capped() -> None:
-    server = Server(asks(tool_call("c1", "echo")), *[says(f"*a{index}*") for index in range(6)])
+def test_history_keeps_tool_messages_and_is_capped() -> None:
+    request = asks(tool_call("c1", "echo"))
+    server = Server(request, *[says(f"*a{index}*") for index in range(6)])
     agent = make_agent(server)
     for index in range(6):
         agent.respond(f"q{index}")
-    assert server.requests[2]["messages"] == [SYSTEM, user("q0"), says("a0"), user("q1")]
+    assert server.requests[2]["messages"] == [
+        SYSTEM,
+        user("q0"),
+        request,
+        result("c1", "echo nothing"),
+        says("a0"),
+        asked("q1"),
+    ]
     expected = [SYSTEM]
     for index in range(1, 5):
         expected += [user(f"q{index}"), says(f"a{index}")]
-    assert server.requests[-1]["messages"] == [*expected, user("q5")]
+    assert server.requests[-1]["messages"] == [*expected, asked("q5")]
+
+
+def test_tool_content_is_cut_further_in_the_history() -> None:
+    server = Server(asks(tool_call("c1", "long")), says("Done."), says("Again."))
+    agent = make_agent(server)
+    agent.respond("go")
+    agent.respond("more")
+    assert server.requests[1]["messages"][-1] == result("c1", "x" * 4000)
+    assert server.requests[2]["messages"][3] == result("c1", "x" * 500)
 
 
 def test_history_expires_after_the_last_reply() -> None:
@@ -278,7 +313,7 @@ def test_history_expires_after_the_last_reply() -> None:
     assert len(server.requests[1]["messages"]) == 4
     clock.now += 300.1
     agent.respond("q2")
-    assert server.requests[2]["messages"] == [SYSTEM, user("q2")]
+    assert server.requests[2]["messages"] == [SYSTEM, asked("q2")]
 
 
 def test_failed_request_adds_nothing_to_history() -> None:
@@ -288,4 +323,4 @@ def test_failed_request_adds_nothing_to_history() -> None:
     with pytest.raises(LLMUnavailableError):
         agent.respond("q1")
     agent.respond("q2")
-    assert server.requests[-1]["messages"] == [SYSTEM, user("q0"), says("a0"), user("q2")]
+    assert server.requests[-1]["messages"] == [SYSTEM, user("q0"), says("a0"), asked("q2")]
