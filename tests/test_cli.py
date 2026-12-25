@@ -1,7 +1,10 @@
 import io
+import logging
+import socket
 import subprocess
 import sys
-from collections.abc import Callable
+from collections.abc import Callable, Iterator
+from contextlib import contextmanager
 from pathlib import Path
 from types import ModuleType, TracebackType
 from typing import Any, Self
@@ -467,13 +470,115 @@ def test_doctor_reports_every_failing_check(
     ]
 
 
+class FakeWindow:
+    """Stands in for `cli.window`, and records when it was opened and closed."""
+
+    def __init__(self) -> None:
+        self.opened: list[tuple[str, Path]] = []
+        self.closed = 0
+        self.panels: list[str] = []
+
+    @contextmanager
+    def __call__(self, url: str, layout: Path) -> Iterator[None]:
+        self.opened.append((url, layout))
+        response = httpx.get(f"{url}/panels", trust_env=False)
+        self.panels = [panel["name"] for panel in response.json()["panels"]]
+        try:
+            yield
+        finally:
+            self.closed += 1
+
+
+def install_fake_window(monkeypatch: pytest.MonkeyPatch) -> FakeWindow:
+    window = FakeWindow()
+    monkeypatch.setattr(cli, "window", window)
+    return window
+
+
+def free_port() -> int:
+    with socket.socket() as sock:
+        sock.bind(("127.0.0.1", 0))
+        port: int = sock.getsockname()[1]
+        return port
+
+
+@pytest.mark.parametrize("command", ["text", "run"])
+def test_display_option_opens_and_closes_the_window(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, command: str
+) -> None:
+    install_fake_speech(monkeypatch)
+    window = install_fake_window(monkeypatch)
+    monkeypatch.setattr("sys.stdin", io.StringIO("what time is it\n"))
+    port = free_port()
+    config = write_config(tmp_path, f"[display]\nport = {port}")
+
+    assert cli.main(["--config", config, command, "--display"]) == 0
+
+    assert window.opened == [(f"http://127.0.0.1:{port}", tmp_path / "data" / "window.ini")]
+    assert "conversation" in window.panels
+    assert window.closed == 1
+
+
+@pytest.mark.parametrize("command", ["text", "run"])
+def test_without_the_display_option_there_is_no_window_and_no_server(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, command: str
+) -> None:
+    def fail(*args: object) -> object:
+        raise AssertionError("No port must be opened")
+
+    install_fake_speech(monkeypatch)
+    window = install_fake_window(monkeypatch)
+    monkeypatch.setattr("openassist.app.DisplayServer", fail)
+    monkeypatch.setattr("sys.stdin", io.StringIO("what time is it\n"))
+    config = write_config(tmp_path, f"[display]\nport = {free_port()}")
+
+    assert cli.main(["--config", config, command]) == 0
+
+    assert window.opened == []
+
+
+def test_text_without_a_window_when_the_port_is_taken(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    window = install_fake_window(monkeypatch)
+    monkeypatch.setattr("sys.stdin", io.StringIO("what time is it\n"))
+
+    with socket.socket() as taken:
+        taken.bind(("127.0.0.1", 0))
+        taken.listen()
+        port = taken.getsockname()[1]
+        config = write_config(tmp_path, f"[display]\nport = {port}")
+        assert cli.main(["--config", config, "text", "--display"]) == 0
+
+    assert capsys.readouterr().out.startswith("It's ")
+    assert window.opened == []
+    warnings = [record for record in caplog.records if record.levelno == logging.WARNING]
+    assert any(f"port {port} cannot be used" in record.getMessage() for record in warnings)
+
+
+def test_display_without_the_window_library_exits_2(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    monkeypatch.setitem(sys.modules, "openassist.window.main", None)
+
+    assert cli.main(["--config", write_config(tmp_path), "display"]) == 2
+
+    assert capsys.readouterr().err == (
+        "The display window is not installed. Run: pip install 'openassist[window]'\n"
+    )
+
+
 def test_import_and_text_mode_need_no_voice_library(tmp_path: Path) -> None:
+    optional = (*VOICE_LIBRARIES, "PySide6")
     script = f"""
 import sys
 from openassist.cli import main
-loaded = [name for name in {VOICE_LIBRARIES!r} if name in sys.modules]
+loaded = [name for name in {optional!r} if name in sys.modules]
 assert not loaded, loaded
-for name in {VOICE_LIBRARIES!r}:
+for name in {optional!r}:
     sys.modules[name] = None
 sys.exit(main(sys.argv[1:]))
 """
