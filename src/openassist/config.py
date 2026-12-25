@@ -42,7 +42,7 @@ class DisplayConfig(_Section):
 
 class Config(_Section):
     data_dir: Annotated[Path, AfterValidator(Path.expanduser)] = DEFAULT_DATA_DIR
-    enabled_plugins: tuple[str, ...] = ("clock", "timers", "web_search")
+    enabled_plugins: tuple[str, ...] = ("clock", "timers", "lists", "web_search")
     display: DisplayConfig = DisplayConfig()
     light: LightConfig = LightConfig()
     llm: LLMConfig = LLMConfig()

@@ -5,8 +5,8 @@
 # Where models, voices and other downloaded files are kept.
 data_dir = "~/.local/share/openassist"
 
-# Plugins to load, by name. Available: clock, timers, web_search.
-enabled_plugins = ["clock", "timers", "web_search"]
+# Plugins to load, by name. Available: clock, timers, lists, web_search.
+enabled_plugins = ["clock", "timers", "lists", "web_search"]
 
 [display]
 # "off", "serve" (panels for a display that you start yourself) or "window" (also open the window).

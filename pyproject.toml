@@ -26,6 +26,7 @@ openassist = "openassist.cli:main"
 [project.entry-points."openassist.plugins"]
 clock = "openassist.plugins.clock:create_plugin"
 timers = "openassist.plugins.timers:create_plugin"
+lists = "openassist.plugins.lists:create_plugin"
 web_search = "openassist.plugins.web_search:create_plugin"
 
 [tool.hatch.build.targets.wheel]

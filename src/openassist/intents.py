@@ -11,6 +11,14 @@ _WAKE_PHRASE = re.compile(r"^(?:(?:hey|ok|okay) )?(?:jarvis|mycroft|nabu|alexa)\
 _LEADING_FILLER = re.compile(r"^(?:please|can you|could you|would you|will you)(?= |$)")
 _TRAILING_FILLER = re.compile(r"(?<![^ ])(?:please|thanks|thank you|right now|now)$")
 
+# The same, for text that keeps its capitals and commas.
+_SPOKEN_TO = re.compile(
+    r"(?:(?:hey|ok|okay)[, ]+)?(?:jarvis|mycroft|nabu|alexa)\b[,.!?:; ]*", re.IGNORECASE
+)
+_POLITE_START = re.compile(r"(?:please|can you|could you|would you|will you)\b[, ]*", re.IGNORECASE)
+_POLITE_END = re.compile(r"[, ]+(?:please|thanks|thank you|right now|now)$", re.IGNORECASE)
+_END = " .,!?;:"
+
 
 def normalize(text: str) -> str:
     """Reduce an utterance to the form that intent patterns match."""
@@ -22,6 +30,17 @@ def normalize(text: str) -> str:
         while removed:
             text, removed = filler.subn("", text)
             text = text.strip()
+    return text
+
+
+def tidy(text: str) -> str:
+    """Remove the wake phrase, polite words and final punctuation, and keep the rest as it is."""
+    text = " ".join(text.replace("\u2019", "'").split()).strip(_END)
+    text = text[match.end() :] if (match := _SPOKEN_TO.match(text)) else text
+    while match := _POLITE_START.match(text):
+        text = text[match.end() :]
+    while match := _POLITE_END.search(text):
+        text = text[: match.start()].rstrip(_END)
     return text
 
 
@@ -42,8 +61,9 @@ class IntentRouter:
         utterance = normalize(text)
         if not utterance:
             return None
+        original = tidy(text)
         for intent in self._registry.intents:
-            match = intent.pattern.fullmatch(utterance)
+            match = intent.pattern.fullmatch(original if intent.keep_text else utterance)
             if match is None:
                 continue
             arguments = intent.build_args(match)
