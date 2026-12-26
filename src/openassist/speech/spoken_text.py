@@ -14,11 +14,22 @@ _ABBREVIATIONS = {
     "vs.": "versus",
 }
 _ABBREVIATION = re.compile(r"\b(?:Mr|Mrs|Ms|Dr|Prof|vs)\.(?=\s)")
-_FULL_HOUR = re.compile(r"\b(\d{1,2}):00\b(\s*[ap]\.?m\b)?", re.IGNORECASE)
-_EARLY_MINUTE = re.compile(r"\b(\d{1,2}):0([1-9])\b")
+_FULL_HOUR = re.compile(r"(?<![\d:])(\d{1,2}):00(?!\d|:\d)(\s*[ap]\.?m\b)?", re.IGNORECASE)
+_EARLY_MINUTE = re.compile(r"(?<![\d:])(\d{1,2}):0([1-9])(?!\d|:\d)")
 _CURRENCIES = {"$": "dollar", "€": "euro", "£": "pound"}
+_SCALES = {
+    "k": "thousand",
+    "m": "million",
+    "b": "billion",
+    "bn": "billion",
+    "t": "trillion",
+    "tn": "trillion",
+}
+# An amount with other letters after it, such as "$5USD", is left as it is.
 _MONEY = re.compile(
-    r"([$€£])(\d+(?:,\d{3})*)(?:\.(\d+))?(?: (thousand|million|billion|trillion)\b)?"
+    r"([$€£])(\d+(?:,\d{3})*)(?:\.(\d+))?"
+    r"(?: ?(thousand|million|billion|trillion)\b|(k|m|bn?|tn?)\b)?(?!\w|[.,]\d)",
+    re.IGNORECASE,
 )
 _YEAR = re.compile(r"(?<![\d.,:$€£])\b(1[1-9])(\d\d)\b(?![.,:]\d|%)")
 
@@ -53,8 +64,10 @@ class SpokenText:
 
 
 def _speak_money(match: re.Match[str]) -> str:
-    symbol, amount, fraction, scale = match.groups()
+    symbol, amount, fraction, scale, short_scale = match.groups()
     unit = _CURRENCIES[symbol]
+    if short_scale:
+        scale = _SCALES[short_scale.lower()]
     if scale:
         return f"{amount}{f'.{fraction}' if fraction else ''} {scale} {unit}s"
     if fraction and len(fraction) != 2:
