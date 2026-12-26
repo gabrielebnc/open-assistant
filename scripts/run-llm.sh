@@ -6,4 +6,4 @@ if ! command -v llama-server >/dev/null 2>&1; then
     exit 1
 fi
 
-exec llama-server -hf "${OPENASSIST_MODEL:-Qwen/Qwen3-4B-GGUF:Q4_K_M}" --host 127.0.0.1 --port 8642 -c 8192 -np 1 --reasoning off "$@"
+exec llama-server -hf "${OPENASSISTANT_MODEL:-Qwen/Qwen3-4B-GGUF:Q4_K_M}" --host 127.0.0.1 --port 8642 -c 8192 -np 1 --reasoning off "$@"

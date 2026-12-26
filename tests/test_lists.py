@@ -5,10 +5,10 @@ from typing import Any
 
 import pytest
 
-from openassist.contracts import Exchange, Panel, ToolError
-from openassist.intents import IntentRouter
-from openassist.plugins import lists
-from openassist.registry import ToolRegistry
+from openassistant.contracts import Exchange, Panel, ToolError
+from openassistant.intents import IntentRouter
+from openassistant.plugins import lists
+from openassistant.registry import ToolRegistry
 
 SHOPPING = "shopping"
 TODO = "todo"

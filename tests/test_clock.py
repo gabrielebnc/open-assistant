@@ -5,10 +5,10 @@ from zoneinfo import ZoneInfo
 
 import pytest
 
-from openassist.contracts import PluginContext, ToolError
-from openassist.intents import IntentRouter
-from openassist.plugins.clock import build_plugin, create_plugin
-from openassist.registry import ToolRegistry
+from openassistant.contracts import PluginContext, ToolError
+from openassistant.intents import IntentRouter
+from openassistant.plugins.clock import build_plugin, create_plugin
+from openassistant.registry import ToolRegistry
 
 
 def fake_now(zone: ZoneInfo | None) -> datetime:

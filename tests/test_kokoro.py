@@ -11,9 +11,9 @@ import httpx
 import numpy as np
 import pytest
 
-from openassist.speech import kokoro
-from openassist.speech.kokoro import KokoroSynthesizer, download_kokoro
-from openassist.speech.phonemes import Phonemizer
+from openassistant.speech import kokoro
+from openassistant.speech.kokoro import KokoroSynthesizer, download_kokoro
+from openassistant.speech.phonemes import Phonemizer
 
 VOICE_BYTES = 510 * 256 * 4
 
@@ -146,7 +146,7 @@ def test_a_damaged_file_is_reported(tmp_path: Path, damaged: str) -> None:
     write_files(tmp_path)
     (tmp_path / damaged).write_bytes(b"damaged")
 
-    with pytest.raises(OSError, match="damaged Kokoro file.*openassist setup"):
+    with pytest.raises(OSError, match="damaged Kokoro file.*openassistant setup"):
         KokoroSynthesizer("full", "af_heart", tmp_path)
 
 

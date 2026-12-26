@@ -8,10 +8,10 @@ import pytest
 from ddgs.exceptions import DDGSException
 from pydantic import ValidationError
 
-import openassist.plugins.web_search
-from openassist.contracts import Plugin, PluginContext, ToolError
-from openassist.plugins.web_search import create_plugin
-from openassist.registry import ToolRegistry
+import openassistant.plugins.web_search
+from openassistant.contracts import Plugin, PluginContext, ToolError
+from openassistant.plugins.web_search import create_plugin
+from openassistant.registry import ToolRegistry
 
 SEARXNG = {"searxng_url": "http://searx.test/"}
 QUERY = "private question"
@@ -42,7 +42,7 @@ class FakeDDGS:
 
 def fake_ddgs(monkeypatch: pytest.MonkeyPatch, *replies: Reply) -> FakeDDGS:
     fake = FakeDDGS(*replies)
-    monkeypatch.setattr(openassist.plugins.web_search, "DDGS", fake)
+    monkeypatch.setattr(openassistant.plugins.web_search, "DDGS", fake)
     return fake
 
 
@@ -134,11 +134,11 @@ def test_falls_back_to_ddgs(
     ddgs = fake_ddgs(monkeypatch, [hit("T", "B")])
     requests: list[httpx.Request] = []
     registry, _ = make_plugin(SEARXNG, searxng(handler, requests))
-    with caplog.at_level(logging.WARNING, logger="openassist"):
+    with caplog.at_level(logging.WARNING, logger="openassistant"):
         assert search(registry) == "1. T: B"
     assert len(requests) == 1
     assert ddgs.searches == [(QUERY, 3)]
-    (record,) = [r for r in caplog.records if r.name.startswith("openassist")]
+    (record,) = [r for r in caplog.records if r.name.startswith("openassistant")]
     assert record.levelno == logging.WARNING
     assert "SearXNG" in record.getMessage()
     assert "private" not in record.getMessage()
@@ -169,11 +169,11 @@ def test_everything_fails(
     error = DDGSException(f"timed out on {QUERY}")
     ddgs = fake_ddgs(monkeypatch, error, error)
     registry, _ = make_plugin(SEARXNG, searxng(refuse, []))
-    caplog.set_level(logging.WARNING, logger="openassist")
+    caplog.set_level(logging.WARNING, logger="openassistant")
     with pytest.raises(ToolError, match=UNAVAILABLE):
         search(registry)
     assert len(ddgs.searches) == 2
-    records = [r for r in caplog.records if r.name.startswith("openassist")]
+    records = [r for r in caplog.records if r.name.startswith("openassistant")]
     assert [r.levelno for r in records] == [logging.WARNING, logging.WARNING]
     assert all("private" not in r.getMessage() and r.exc_info is None for r in records)
 

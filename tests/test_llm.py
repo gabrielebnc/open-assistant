@@ -7,12 +7,12 @@ import httpx
 import pytest
 from pydantic import BaseModel
 
-from openassist.config import LLMConfig
-from openassist.contracts import Exchange, LLMUnavailableError, Plugin, Tool, ToolError
-from openassist.llm.agent import REMINDER, SYSTEM_PROMPT, UNCONFIRMED, LLMAgent
-from openassist.llm.client import ChatClient
-from openassist.llm.grounding import unsupported
-from openassist.registry import ToolRegistry
+from openassistant.config import LLMConfig
+from openassistant.contracts import Exchange, LLMUnavailableError, Plugin, Tool, ToolError
+from openassistant.llm.agent import REMINDER, SYSTEM_PROMPT, UNCONFIRMED, LLMAgent
+from openassistant.llm.client import ChatClient
+from openassistant.llm.grounding import unsupported
+from openassistant.registry import ToolRegistry
 
 SYSTEM = {"role": "system", "content": f"{SYSTEM_PROMPT}\nToday is Friday, December 25, 2026."}
 Handler = Callable[[httpx.Request], httpx.Response]

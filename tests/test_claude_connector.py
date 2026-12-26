@@ -9,8 +9,8 @@ from typing import Any
 
 import pytest
 
-from openassist.claude.connector import ClaudeConnector, ErrorCode, is_signed_in
-from openassist.config import ClaudeConfig
+from openassistant.claude.connector import ClaudeConnector, ErrorCode, is_signed_in
+from openassistant.config import ClaudeConfig
 
 FAKE = (sys.executable, str(Path(__file__).parent / "fake_claude.py"))
 Connect = Callable[..., ClaudeConnector]

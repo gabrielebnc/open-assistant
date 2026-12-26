@@ -1,7 +1,7 @@
 import itertools
 import random
 
-from openassist.window.grid import COLUMNS, ROWS, Area, Areas, Sizes, move, place, resize
+from openassistant.window.grid import COLUMNS, ROWS, Area, Areas, Sizes, move, place, resize
 
 START = {
     "clock": Area(0, 0, 4, 2),

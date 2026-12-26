@@ -3,14 +3,14 @@ from pathlib import Path
 import pytest
 from pydantic import ValidationError
 
-import openassist.config
-from openassist.config import Config, load_config
+import openassistant.config
+from openassistant.config import Config, load_config
 
 
 def test_missing_default_file_gives_defaults(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    monkeypatch.setattr(openassist.config, "DEFAULT_CONFIG_PATH", tmp_path / "missing.toml")
+    monkeypatch.setattr(openassistant.config, "DEFAULT_CONFIG_PATH", tmp_path / "missing.toml")
     assert load_config() == Config()
 
 

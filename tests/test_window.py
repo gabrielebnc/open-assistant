@@ -20,12 +20,12 @@ from PySide6.QtGui import QColor, QFont, QFontMetrics, QPalette  # noqa: E402
 from PySide6.QtTest import QTest  # noqa: E402
 from PySide6.QtWidgets import QApplication, QLabel  # noqa: E402
 
-from openassist.window import style  # noqa: E402
-from openassist.window.board import Card  # noqa: E402
-from openassist.window.client import Client  # noqa: E402
-from openassist.window.grid import Area, Areas  # noqa: E402
-from openassist.window.main import DisplayWindow  # noqa: E402
-from openassist.window.panels import (  # noqa: E402
+from openassistant.window import style  # noqa: E402
+from openassistant.window.board import Card  # noqa: E402
+from openassistant.window.client import Client  # noqa: E402
+from openassistant.window.grid import Area, Areas  # noqa: E402
+from openassistant.window.main import DisplayWindow  # noqa: E402
+from openassistant.window.panels import (  # noqa: E402
     ClockView,
     ConversationView,
     ListeningView,
@@ -744,10 +744,10 @@ def test_window_that_never_connected_writes_no_layout(harness: Harness) -> None:
     assert not harness.layout.exists()
 
 
-def test_window_imports_nothing_else_of_openassist() -> None:
+def test_window_imports_nothing_else_of_openassistant() -> None:
     code = (
-        "import sys, openassist.window.main\n"
-        "print(sorted(name for name in sys.modules if name.startswith('openassist.')"
+        "import sys, openassistant.window.main\n"
+        "print(sorted(name for name in sys.modules if name.startswith('openassistant.')"
         " and name.split('.')[1] != 'window'))"
     )
 
