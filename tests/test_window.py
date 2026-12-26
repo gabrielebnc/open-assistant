@@ -1,5 +1,6 @@
 import json
 import os
+import re
 import subprocess
 import sys
 import threading
@@ -15,9 +16,11 @@ os.environ["QT_QPA_PLATFORM"] = "offscreen"
 pytest.importorskip("PySide6")
 
 from PySide6.QtCore import Qt  # noqa: E402
+from PySide6.QtGui import QColor, QFont, QFontMetrics, QPalette  # noqa: E402
 from PySide6.QtTest import QTest  # noqa: E402
-from PySide6.QtWidgets import QApplication, QDockWidget  # noqa: E402
+from PySide6.QtWidgets import QApplication, QDockWidget, QLabel  # noqa: E402
 
+from openassist.window import style  # noqa: E402
 from openassist.window.client import Client  # noqa: E402
 from openassist.window.main import DisplayWindow  # noqa: E402
 from openassist.window.panels import (  # noqa: E402
@@ -204,8 +207,7 @@ def test_blank_text_posts_nothing_and_button_needs_ticked_items(harness: Harness
     harness.server.panels = [shopping(("milk", False))]
     view = list_view(harness.connected())
 
-    assert not view.remove.isEnabled()
-    view.remove.click()
+    assert view.remove.isHidden()
     view.entry.setText("   ")
     QTest.keyClick(view.entry, Qt.Key.Key_Return)
     view.entry.setText("tea")
@@ -213,6 +215,8 @@ def test_blank_text_posts_nothing_and_button_needs_ticked_items(harness: Harness
     wait_until(lambda: harness.server.posts)
 
     assert harness.server.posts == [("/panels/shopping/add", {"text": "tea"})]
+    view.show_data(shopping(("milk", True))["data"])
+    assert not view.remove.isHidden()
 
 
 def test_refused_action_redraws_the_row(harness: Harness) -> None:
@@ -230,26 +234,109 @@ def test_refused_action_redraws_the_row(harness: Harness) -> None:
 @pytest.mark.parametrize(
     ("timers", "shown"),
     [
-        ([{"label": "pasta", "seconds": 4000, "seconds_left": 3725}], "Pasta  1:02:05"),
-        ([{"label": "", "seconds": 90, "seconds_left": 65}], "1:05"),
-        ([], "No timers"),
+        ([{"label": "pasta", "seconds": 4000, "seconds_left": 3725}], [("Pasta", "1:02:05")]),
+        ([{"label": "", "seconds": 90, "seconds_left": 65}], [("Timer", "1:05")]),
+        ([], []),
     ],
 )
-def test_timers(harness: Harness, timers: list[dict[str, Any]], shown: str) -> None:
+def test_timers(
+    harness: Harness, timers: list[dict[str, Any]], shown: list[tuple[str, str]]
+) -> None:
     harness.server.panels = [panel("timers", "timers", {"timers": timers})]
     view = harness.connected().views["timers"]
 
     assert isinstance(view, TimersView)
-    assert view.text.text() == shown
+    model = view.rows.model()
+    rows = [
+        tuple(model.index(row, column).data() for column in range(2))
+        for row in range(view.rows.topLevelItemCount())
+    ]
+    assert rows == shown
+    assert view.rows.isHidden() == (not shown)
+    assert view.empty.isHidden() == bool(shown)
 
 
 def test_conversation_is_plain_text(harness: Harness) -> None:
-    messages = [{"speaker": "user", "text": "<b>hi</b>"}]
+    messages = [
+        {"speaker": "user", "text": "<b>hi</b>"},
+        {"speaker": "assistant", "text": "Hello."},
+    ]
     harness.server.panels = [panel("talk", "conversation", {"messages": messages})]
     view = harness.connected().views["talk"]
 
     assert isinstance(view, ConversationView)
-    assert view.text.toPlainText() == "You: <b>hi</b>"
+    assert view.text.toPlainText() == "<b>hi</b>\nHello."
+    document = view.text.document()
+    colors = [
+        document.findBlockByNumber(number).begin().fragment().charFormat().foreground().color()
+        for number in range(2)
+    ]
+    assert colors[0] != colors[1]
+
+
+def test_conversation_stays_at_the_last_message(app: QApplication) -> None:
+    view = ConversationView()
+    view.resize(200, 150)
+    view.show()
+    messages = [{"speaker": "user", "text": f"message {number}"} for number in range(30)]
+
+    view.show_data({"messages": messages})
+    bar = view.text.verticalScrollBar()
+    wait_until(lambda: bar.maximum() > 0 and bar.value() == bar.maximum())
+
+    before = bar.maximum()
+    view.resize(200, 100)
+    wait_until(lambda: bar.maximum() > before)
+    assert bar.value() == bar.maximum()
+    view.close()
+
+
+def clock_text_sizes(width: int, height: int) -> list[int]:
+    """The pixel sizes of time and date, after checking that both fit in the view."""
+    view = ClockView()
+    view.resize(width, height)
+    view.show()
+    QApplication.processEvents()
+    assert (view.width(), view.height()) == (width, height)
+    sizes = []
+    for label in view.findChildren(QLabel):
+        found = re.search(r"font-size: (\d+)px", label.styleSheet())
+        assert found
+        font = QFont(label.font())
+        font.setPixelSize(int(found[1]))
+        if "font-weight: 500" in label.styleSheet():
+            font.setWeight(QFont.Weight.Medium)
+        assert QFontMetrics(font).horizontalAdvance(label.text()) <= width
+        sizes.append(int(found[1]))
+    view.close()
+    return sizes
+
+
+def test_clock_text_fits_and_grows_with_the_view(app: QApplication) -> None:
+    small_time, _ = clock_text_sizes(160, 60)
+    large_time, _ = clock_text_sizes(600, 300)
+
+    assert large_time > small_time
+
+
+def luminance(color: QColor) -> float:
+    """The relative luminance of WCAG 2."""
+    red, green, blue = (
+        part / 12.92 if part <= 0.04045 else ((part + 0.055) / 1.055) ** 2.4
+        for part in (color.redF(), color.greenF(), color.blueF())
+    )
+    return 0.2126 * red + 0.7152 * green + 0.0722 * blue
+
+
+@pytest.mark.parametrize("dark", [False, True], ids=["light", "dark"])
+def test_text_is_readable(app: QApplication, dark: bool) -> None:
+    colors = style.palette(dark)
+    role = QPalette.ColorRole
+
+    for text in (role.Text, role.PlaceholderText):
+        for background in (role.Base, role.AlternateBase):
+            low, high = sorted(luminance(colors.color(part)) for part in (text, background))
+            assert (high + 0.05) / (low + 0.05) >= 4.5, (text, background)
 
 
 def test_stopped_server_and_reconnect(harness: Harness) -> None:
