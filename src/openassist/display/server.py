@@ -5,11 +5,13 @@ The protocol is described in docs/display-protocol.md. Only programs on this com
 
 import json
 import logging
+import sys
 import threading
 from collections.abc import Mapping, Sequence
 from http import HTTPStatus
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from typing import Any
+from urllib.parse import parse_qs, urlsplit
 
 from pydantic import ValidationError
 
@@ -19,6 +21,7 @@ logger = logging.getLogger(__name__)
 
 _HOST = "127.0.0.1"
 _MAX_BODY = 20_000
+_WAIT_SECONDS = 0.5  # as often as the timers need to be shown again
 
 
 class _Server(ThreadingHTTPServer):
@@ -28,6 +31,23 @@ class _Server(ThreadingHTTPServer):
         super().__init__((_HOST, port), _Handler)
         self.panels = {panel.name: panel for panel in panels}
         self.failed: set[str] = set()  # reported once, because displays ask twice a second
+        self.version = 0
+        self.is_closing = False
+        self._changed = threading.Condition()
+
+    def refresh(self) -> None:
+        with self._changed:
+            self.version += 1
+            self._changed.notify_all()
+
+    def wait_for_change(self, version: str) -> None:
+        """Return when `version` is no longer the present one, or else after a short time."""
+        with self._changed:
+            self._changed.wait_for(lambda: str(self.version) != version, _WAIT_SECONDS)
+
+    def handle_error(self, request: Any, client_address: Any) -> None:
+        if not isinstance(sys.exception(), ConnectionError):  # a display may close at any time
+            super().handle_error(request, client_address)
 
 
 class _Handler(BaseHTTPRequestHandler):
@@ -35,13 +55,20 @@ class _Handler(BaseHTTPRequestHandler):
     timeout = 5  # seconds for a client that connects and then sends nothing
 
     def do_GET(self) -> None:
+        url = urlsplit(self.path)
         if not self._is_allowed():
             self._reply(HTTPStatus.FORBIDDEN, {"error": "Forbidden"})
-        elif self.path != "/panels":
+            return
+        if url.path != "/panels":
             self._reply(HTTPStatus.NOT_FOUND, {"error": "Not found"})
-        else:
-            panels = [data for panel in self.server.panels.values() if (data := self._read(panel))]
-            self._reply(HTTPStatus.OK, {"panels": panels})
+            return
+        for seen in parse_qs(url.query).get("version", [])[:1]:
+            self.server.wait_for_change(seen)
+        if self.server.is_closing:  # the plugins may be closed already
+            return
+        version = self.server.version  # before reading, so that no later change is missed
+        panels = [data for panel in self.server.panels.values() if (data := self._read(panel))]
+        self._reply(HTTPStatus.OK, {"version": version, "panels": panels})
 
     def do_POST(self) -> None:
         if not self._is_allowed() or self.headers.get_content_type() != "application/json":
@@ -66,6 +93,7 @@ class _Handler(BaseHTTPRequestHandler):
             self._reply(HTTPStatus.INTERNAL_SERVER_ERROR, {"error": "Something went wrong"})
         else:
             self._reply(HTTPStatus.OK, {})
+        self.server.refresh()
 
     def _is_allowed(self) -> bool:
         """Keep web pages out. A browser sends Origin, or the name of the site as the host."""
@@ -106,7 +134,13 @@ class DisplayServer:
         )
         self._thread.start()
 
+    def refresh(self) -> None:
+        """Send the panels at once to the displays that wait. Safe to call from any thread."""
+        self._server.refresh()
+
     def close(self) -> None:
         self._server.shutdown()
+        self._server.is_closing = True
+        self._server.refresh()
         self._server.server_close()
         self._thread.join()

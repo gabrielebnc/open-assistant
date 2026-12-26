@@ -10,10 +10,11 @@ does not exist yet.
 
 ## Reading
 
-`GET /panels` returns every panel. Ask again to see changes, for example twice a second.
+`GET /panels` returns every panel.
 
 ```json
 {
+  "version": 7,
   "panels": [
     {"name": "shopping", "title": "Shopping", "kind": "list", "data": {"items": []}}
   ]
@@ -23,12 +24,21 @@ does not exist yet.
 `name` identifies the panel, `title` is for the user, and `kind` says what `data` looks like. A display
 leaves out the kinds that it does not know. A panel that cannot be read is missing from the reply.
 
+To see changes, ask again with the last `version`: `GET /panels?version=7`. The assistant then waits with
+its reply. It answers at once when it starts or stops listening or after an action in a panel, and
+otherwise after half a second, because other panels may have changed too. Send the next request after each
+reply. A display that cannot wait leaves `version` out and asks, for example, twice a second.
+
 | Kind | Data |
 |---|---|
 | `clock` | `now`: local time with offset, such as `2026-12-25T18:30:00+01:00` |
 | `list` | `items`: objects with `id` (number), `text` and `done` (true when ticked), open items first |
 | `timers` | `timers`: objects with `label` (may be empty), `seconds` (total) and `seconds_left` |
 | `conversation` | `messages`: objects with `speaker` (`user` or `assistant`) and `text`, oldest first |
+| `listening` | `listening`: true from the wake word until the command has ended; `wake_word`: how it is said, such as `Hey Jarvis` |
+
+The `listening` panel is only there when the assistant listens to a microphone, so not in text mode.
+Without a connection, show it as not listening.
 
 Text is plain text. Do not interpret it as HTML.
 

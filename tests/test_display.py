@@ -1,6 +1,9 @@
 import logging
 import re
 import socket
+import struct
+import threading
+import time
 from collections.abc import Iterator, Mapping
 from contextlib import contextmanager
 from pathlib import Path
@@ -14,6 +17,7 @@ from openassist.app import App, build_app
 from openassist.assistant import Assistant
 from openassist.config import Config, DisplayConfig, LightConfig, LLMConfig
 from openassist.contracts import Panel, PanelAction, ToolError
+from openassist.display import server as server_module
 from openassist.display.conversation import Conversation
 from openassist.display.server import DisplayServer
 
@@ -75,6 +79,7 @@ def test_get_panels() -> None:
 
     assert response.status_code == 200
     assert response.json() == {
+        "version": 0,
         "panels": [
             {
                 "name": "shopping",
@@ -82,8 +87,105 @@ def test_get_panels() -> None:
                 "kind": "list",
                 "data": {"items": [{"id": 1, "text": "milk", "done": False}]},
             }
-        ]
+        ],
     }
+
+
+def test_a_change_ends_the_wait_of_a_display(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(server_module, "_WAIT_SECONDS", 8.0)
+    server = DisplayServer([Actions().panel()], 0)
+    try:
+        with httpx.Client(base_url=server.url, trust_env=False) as client:
+            start = time.monotonic()
+            threading.Timer(0.2, server.refresh).start()
+            assert client.get("/panels?version=0").json()["version"] == 1
+            assert 0.1 < time.monotonic() - start < 4
+
+            # A change that the display has missed is sent at once.
+            assert client.get("/panels?version=0").json()["version"] == 1
+
+            post = threading.Timer(
+                0.2,
+                lambda: httpx.post(
+                    f"{server.url}/panels/shopping/add", json={"text": "tea"}, trust_env=False
+                ),
+            )
+            post.start()
+            assert client.get("/panels?version=1").json()["version"] == 2
+            post.join()
+            assert time.monotonic() - start < 6
+    finally:
+        server.close()
+
+
+def test_wait_ends_without_a_change(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(server_module, "_WAIT_SECONDS", 0.2)
+
+    with serving(Actions().panel()) as client:
+        start = time.monotonic()
+        content = client.get("/panels?version=0").json()
+
+    assert time.monotonic() - start >= 0.2
+    assert content["version"] == 0
+    assert len(content["panels"]) == 1
+
+
+def wait_for_threads(count: int) -> None:
+    end = time.monotonic() + 3
+    while threading.active_count() > count:
+        assert time.monotonic() < end, "a request did not end in time"
+        time.sleep(0.01)
+
+
+def waiting_display(server: DisplayServer) -> socket.socket:
+    """A connection whose request for the panels waits for a change."""
+    port = int(server.url.rsplit(":", 1)[1])
+    before = threading.active_count()
+    display = socket.create_connection(("127.0.0.1", port))
+    display.sendall(f"GET /panels?version=0 HTTP/1.0\r\nHost: 127.0.0.1:{port}\r\n\r\n".encode())
+    end = time.monotonic() + 3
+    while threading.active_count() == before:
+        assert time.monotonic() < end, "the request did not arrive in time"
+        time.sleep(0.01)
+    time.sleep(0.1)
+    return display
+
+
+def test_closing_reads_no_panel_for_a_display_that_waits(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(server_module, "_WAIT_SECONDS", 8.0)
+    reads: list[bool] = []
+
+    def read() -> Mapping[str, Any]:
+        reads.append(True)
+        return {"items": []}
+
+    before = threading.active_count()
+    server = DisplayServer([Panel("shopping", "Shopping", "list", read)], 0)
+    with waiting_display(server) as display:
+        server.close()
+        assert display.recv(100) == b""
+
+    wait_for_threads(before)
+    assert reads == []
+
+
+def test_display_that_closes_while_it_waits_is_no_error(
+    monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    monkeypatch.setattr(server_module, "_WAIT_SECONDS", 8.0)
+    server = DisplayServer([Actions().panel()], 0)
+    before = threading.active_count()
+    try:
+        display = waiting_display(server)
+        # Closes with a reset, so that writing to it fails.
+        display.setsockopt(socket.SOL_SOCKET, socket.SO_LINGER, struct.pack("ii", 1, 0))
+        display.close()
+        server.refresh()
+        wait_for_threads(before)
+    finally:
+        server.close()
+
+    assert capsys.readouterr().err == ""
 
 
 def test_unreadable_panel_is_left_out_and_logged_once(caplog: pytest.LogCaptureFixture) -> None:
