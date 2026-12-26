@@ -15,13 +15,15 @@ import pytest
 os.environ["QT_QPA_PLATFORM"] = "offscreen"
 pytest.importorskip("PySide6")
 
-from PySide6.QtCore import Qt  # noqa: E402
+from PySide6.QtCore import QPoint, QRect, QSettings, Qt  # noqa: E402
 from PySide6.QtGui import QColor, QFont, QFontMetrics, QPalette  # noqa: E402
 from PySide6.QtTest import QTest  # noqa: E402
-from PySide6.QtWidgets import QApplication, QDockWidget, QLabel  # noqa: E402
+from PySide6.QtWidgets import QApplication, QLabel  # noqa: E402
 
 from openassist.window import style  # noqa: E402
+from openassist.window.board import Card  # noqa: E402
 from openassist.window.client import Client  # noqa: E402
+from openassist.window.grid import Area, Areas  # noqa: E402
 from openassist.window.main import DisplayWindow  # noqa: E402
 from openassist.window.panels import (  # noqa: E402
     ClockView,
@@ -154,10 +156,42 @@ def list_view(window: DisplayWindow) -> ListPanelView:
     return view
 
 
-def dock(window: DisplayWindow, name: str) -> QDockWidget:
-    found = window.findChild(QDockWidget, name)
-    assert isinstance(found, QDockWidget)
-    return found
+def grid_panels() -> list[dict[str, Any]]:
+    todo = panel("todo", "list", {"items": []})
+    return [*all_panels(), todo]
+
+
+FIRST = {
+    "time": Area(0, 0, 4, 2),
+    "timers": Area(0, 2, 4, 4),
+    "talk": Area(0, 4, 4, 6),
+    "shopping": Area(4, 0, 7, 6),
+    "todo": Area(7, 0, 10, 6),
+}
+TITLE = QPoint(60, 25)
+
+
+def on_grid(harness: Harness) -> DisplayWindow:
+    harness.server.panels = grid_panels()
+    window = harness.connected()
+    QApplication.processEvents()
+    return window
+
+
+def drag(card: Card, start: QPoint, by: QPoint, release: bool = True) -> None:
+    origin = card.mapToGlobal(start)
+    QTest.mousePress(card, Qt.MouseButton.LeftButton, pos=start)
+    for step in range(1, 5):
+        QTest.mouseMove(card, card.mapFromGlobal(origin + by * step / 4))
+    if release:
+        QTest.mouseRelease(card, Qt.MouseButton.LeftButton, pos=card.mapFromGlobal(origin + by))
+
+
+def assert_no_overlap(areas: Areas) -> None:
+    found = list(areas.values())
+    for number, area in enumerate(found):
+        assert area.fits((2, 1)), area
+        assert not any(area.overlaps(other) for other in found[number + 1 :]), areas
 
 
 def test_one_panel_of_each_kind_and_unknown_kinds_are_left_out(harness: Harness) -> None:
@@ -169,8 +203,13 @@ def test_one_panel_of_each_kind_and_unknown_kinds_are_left_out(harness: Harness)
         "timers": TimersView,
         "talk": ConversationView,
     }
-    titles = {found.windowTitle() for found in window.findChildren(QDockWidget)}
-    assert titles == {"Time", "Shopping", "Timers", "Talk"}
+    titles = {name: card.findChild(QLabel, "title") for name, card in window.board.cards.items()}
+    assert {name: label.text() for name, label in titles.items() if label} == {
+        "time": "Time",
+        "shopping": "Shopping",
+        "timers": "Timers",
+        "talk": "Talk",
+    }
 
 
 def test_list_shows_text_and_tick(harness: Harness) -> None:
@@ -228,7 +267,8 @@ def test_refused_action_redraws_the_row(harness: Harness) -> None:
     wait_until(lambda: view.items.item(0).checkState() == UNCHECKED)
 
     assert harness.server.posts == [("/panels/shopping/set_done", {"id": 0, "done": True})]
-    assert window.statusBar().currentMessage() == "That did not work."
+    assert not window.board.message.isHidden()
+    assert window.board.message.text() == "That did not work."
 
 
 @pytest.mark.parametrize(
@@ -341,31 +381,229 @@ def test_text_is_readable(app: QApplication, dark: bool) -> None:
 
 def test_stopped_server_and_reconnect(harness: Harness) -> None:
     window = harness.connected()
-    status = window.statusBar()
+    message = window.board.message
+    assert message.isHidden()
 
     harness.server.stop()
-    wait_until(lambda: status.currentMessage().startswith("Not connected"))
+    wait_until(lambda: message.text().startswith("Not connected"))
+    assert not message.isHidden()
     assert not window.views["shopping"].isEnabled()
     assert window.views["time"].isEnabled()
 
     harness.restart()
     wait_until(lambda: window.views["shopping"].isEnabled())
-    assert not status.currentMessage()
+    assert message.isHidden()
 
 
-def test_layout_is_restored(harness: Harness) -> None:
-    window = harness.connected()
-    QApplication.processEvents()
-    dock(window, "shopping").setFloating(True)
-    dock(window, "timers").close()
+def test_first_layout_is_made_of_square_cells(harness: Harness) -> None:
+    window = on_grid(harness)
+    board = window.board
+
+    assert board.areas == FIRST
+    for size in (None, (1300, 700), (1000, 900)):
+        if size:
+            window.resize(*size)
+            QApplication.processEvents()
+            assert (window.width(), window.height()) == size
+        cell = board._cell()
+        rectangles: list[QRect] = []
+        for name, area in board.areas.items():
+            found = board.cards[name].geometry()
+            assert (found.width(), found.height()) == (area.width * cell, area.height * cell)
+            assert not any(found.intersects(other) for other in rectangles)
+            assert board.rect().contains(found)
+            rectangles.append(found)
+
+
+def test_dragging_a_title_onto_another_panel_swaps_them(harness: Harness) -> None:
+    board = on_grid(harness).board
+
+    drag(board.cards["shopping"], TITLE, QPoint(board._cell() // 3, 0))
+    assert board.areas == FIRST
+    drag(board.cards["shopping"], TITLE, QPoint(3 * board._cell(), 0))
+
+    assert board.areas == {**FIRST, "shopping": FIRST["todo"], "todo": FIRST["shopping"]}
+    assert board.cards["shopping"].geometry() == board._rectangle(FIRST["todo"])
+
+
+def test_time_is_dragged_at_its_middle(harness: Harness) -> None:
+    board = on_grid(harness).board
+    card = board.cards["time"]
+    middle = card.rect().center()
+    assert card.childAt(middle) is None  # the pointer reaches the card itself
+
+    drag(card, middle, QPoint(0, 2 * board._cell()))
+
+    assert board.areas == {**FIRST, "time": FIRST["timers"], "timers": FIRST["time"]}
+
+
+@pytest.mark.parametrize("from_border", [6, 2], ids=["in the card", "in the margin"])
+def test_dragging_the_right_edge_resizes(harness: Harness, from_border: int) -> None:
+    board = on_grid(harness).board
+    card = board.cards["time"]
+
+    drag(card, QPoint(card.width() - from_border, card.height() // 2), QPoint(board._cell(), 0))
+
+    assert board.areas == {**FIRST, "time": Area(0, 0, 5, 2), "shopping": Area(5, 0, 7, 6)}
+    assert card.geometry() == board._rectangle(Area(0, 0, 5, 2))
+
+
+def test_dragging_a_corner_resizes_both_ways(harness: Harness) -> None:
+    board = on_grid(harness).board
+    card = board.cards["time"]
+    cell = board._cell()
+
+    drag(card, QPoint(card.width() - 6, card.height() - 6), QPoint(cell, cell))
+
+    assert board.areas == {
+        **FIRST,
+        "time": Area(0, 0, 5, 3),
+        "timers": Area(0, 3, 4, 4),
+        "shopping": Area(5, 0, 7, 6),
+    }
+
+
+@pytest.mark.parametrize("name", ["shopping", "time"], ids=["moving", "resizing"])
+def test_areas_change_only_on_release(harness: Harness, name: str) -> None:
+    board = on_grid(harness).board
+    card = board.cards[name]
+    moving = name == "shopping"
+    start = TITLE if moving else QPoint(card.width() - 6, card.height() // 2)
+    by = QPoint((3 if moving else 1) * board._cell(), 0)
+    origin = card.mapToGlobal(start)
+
+    drag(card, start, by, release=False)
+    assert board.areas == FIRST
+    assert board._target is not None
+
+    QTest.mouseRelease(card, Qt.MouseButton.LeftButton, pos=card.mapFromGlobal(origin + by))
+    assert board.areas != FIRST
+    assert board._target is None
+
+
+def test_clicks_in_a_panel_move_nothing(harness: Harness) -> None:
+    window = on_grid(harness)
+    view = list_view(window)
+    row = view.items.visualItemRect(view.items.item(0))
+
+    QTest.mouseClick(
+        view.items.viewport(), Qt.MouseButton.LeftButton, pos=QPoint(12, row.center().y())
+    )
+    wait_until(lambda: harness.server.posts)
+    QTest.mouseClick(view.entry, Qt.MouseButton.LeftButton)
+    QTest.keyClicks(view.entry, "tea")
+
+    assert harness.server.posts == [("/panels/shopping/set_done", {"id": 0, "done": True})]
+    assert view.entry.text() == "tea"
+    assert window.board.areas == FIRST
+    assert window.board._target is None
+
+
+def test_closed_panel_returns_to_its_place(harness: Harness) -> None:
+    window = on_grid(harness)
+    board = window.board
+    action = window._actions["todo"]
+    assert action in window._menu.actions()
+
+    board.cards["todo"].close_button.click()
+    assert board.cards["todo"].isHidden()
+    assert not action.isChecked()
+    assert "todo" not in board.areas
+
+    action.trigger()
+    assert not board.cards["todo"].isHidden()
+    assert action.isChecked()
+    assert board.areas == FIRST
+
+
+def test_closed_panel_opens_elsewhere_when_its_place_is_taken(harness: Harness) -> None:
+    window = on_grid(harness)
+    board = window.board
+
+    board.cards["todo"].close_button.click()
+    drag(board.cards["shopping"], TITLE, QPoint(3 * board._cell(), 0))
+    assert board.areas["shopping"] == FIRST["todo"]
+    window._actions["todo"].trigger()
+
+    assert board.areas["todo"] == FIRST["shopping"]
+    assert_no_overlap(board.areas)
+
+
+@pytest.mark.parametrize("late", [False, True], ids=["at once", "sent later"])
+def test_layout_is_restored(harness: Harness, late: bool) -> None:
+    window = on_grid(harness)
+    board = window.board
+    drag(board.cards["shopping"], TITLE, QPoint(3 * board._cell(), 0))
+    card = board.cards["time"]
+    drag(card, QPoint(card.width() - 6, card.height() // 2), QPoint(board._cell(), 0))
+    board.cards["talk"].close_button.click()
+    saved = dict(board.areas)
+    assert saved["todo"] == Area(5, 0, 7, 6)
     window.close()
 
+    if late:
+        harness.server.panels = all_panels()  # without todo
     reopened = harness.connected()
-    wait_until(lambda: dock(reopened, "shopping").isFloating())
+    if late:
+        harness.server.panels = grid_panels()
+        wait_until(lambda: "todo" in reopened.views)
 
-    assert dock(reopened, "timers").isHidden()
-    assert not dock(reopened, "talk").isHidden()
-    assert not dock(reopened, "talk").isFloating()
+    assert reopened.board.areas == saved
+    assert reopened.board.cards["talk"].isHidden()
+    assert not reopened._actions["talk"].isChecked()
+    reopened._actions["talk"].trigger()
+    assert reopened.board.areas == {**saved, "talk": FIRST["talk"]}
+
+
+@pytest.mark.parametrize(
+    "saved",
+    [
+        "[1, {]",
+        '{"time": 3}',
+        '{"time": [[20, 0, 24, 2], true], "shopping": [[-3, 0, 30, 30], true]}',
+    ],
+    ids=["not json", "not areas", "outside the grid"],
+)
+def test_damaged_layout_opens_all_panels(harness: Harness, saved: str) -> None:
+    settings = QSettings(str(harness.layout), QSettings.Format.IniFormat)
+    settings.setValue("panels", saved)
+    settings.sync()
+
+    board = on_grid(harness).board
+
+    assert set(board.areas) == set(FIRST)
+    assert not any(card.isHidden() for card in board.cards.values())
+    assert_no_overlap(board.areas)
+
+
+def test_panels_stay_below_the_title_bar(harness: Harness) -> None:
+    window = on_grid(harness)
+    window.resize(1400, 700)
+    QApplication.processEvents()
+    board = window.board
+    assert min(card.y() for card in board.cards.values()) < 32
+
+    board.setContentsMargins(0, 32, 0, 0)
+    QApplication.processEvents()
+
+    assert min(card.y() for card in board.cards.values()) >= 32
+
+
+def test_colors_follow_light_and_dark(harness: Harness) -> None:
+    window = on_grid(harness)
+    board = window.board
+    card = board.cards["talk"]
+    points = {
+        QPalette.ColorRole.Window: board.mapTo(window, QPoint(2, 2)),
+        QPalette.ColorRole.Base: card.mapTo(window, QPoint(card.width() // 2, 12)),
+    }
+
+    for scheme in (Qt.ColorScheme.Dark, Qt.ColorScheme.Light):
+        window._set_colors(scheme)
+        image = window.grab().toImage()
+        expected = style.palette(scheme == Qt.ColorScheme.Dark)
+        for role, point in points.items():
+            assert image.pixelColor(point) == expected.color(role), (scheme, role)
 
 
 def test_window_that_never_connected_writes_no_layout(harness: Harness) -> None:
