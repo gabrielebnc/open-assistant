@@ -64,6 +64,23 @@ def test_bad_claude_setting_is_rejected(tmp_path: Path, line: str) -> None:
         load_config(path)
 
 
+@pytest.mark.parametrize(
+    "line",
+    [
+        'tts_engine = "espeak"',
+        'kokoro_voice = "../af_heart"',
+        'kokoro_voice = "jf_alpha"',  # Japanese
+        'kokoro_model = "large"',
+        'pronunciations = {"" = "nothing"}',
+    ],
+)
+def test_bad_speech_setting_is_rejected(tmp_path: Path, line: str) -> None:
+    path = tmp_path / "config.toml"
+    path.write_text(f"[speech]\n{line}\n", encoding="utf-8")
+    with pytest.raises(ValidationError):
+        load_config(path)
+
+
 def test_explicit_missing_path_raises(tmp_path: Path) -> None:
     with pytest.raises(FileNotFoundError):
         load_config(tmp_path / "missing.toml")
