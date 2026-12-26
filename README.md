@@ -35,7 +35,8 @@ Run these in order. Step 1 keeps running in its own terminal while the assistant
    scripts/run-llm.sh
    ```
 
-2. Download the speech models, the voice and the light model (23 MB). This is needed once.
+2. Download the speech models, the voice (326 MB) and the light model (23 MB). This is needed once, and
+   again after you choose another voice or engine.
 
    ```sh
    openassist setup
@@ -160,6 +161,51 @@ The wake word is set in `[speech]`:
 
 `wake_cutoff` sets how sure the detector must be. Raise it if the assistant wakes by mistake.
 
+## Voice
+
+Two engines can speak, and both run on this computer. Choose one in `~/.config/openassist/config.toml`:
+
+```toml
+[speech]
+tts_engine = "kokoro"
+kokoro_voice = "af_heart"
+kokoro_model = "full"
+```
+
+- `kokoro` (default) sounds more natural and pronounces more words well.
+- `piper` answers sooner and needs less memory, which suits a small computer. Its voice is set with
+  `piper_voice`.
+
+Then run `openassist setup` and start the assistant again. To go back, change `tts_engine`. Each engine
+keeps its own settings.
+
+English voices of Kokoro include `af_heart`, `af_bella`, `am_michael` and `am_fenrir` (American), and
+`bf_emma` and `bm_george` (British). The second letter means female or male. The
+[list of voices](https://huggingface.co/hexgrad/Kokoro-82M/blob/main/VOICES.md) has grades for their
+quality.
+
+Measured on an Apple M4 Pro, with the first sound of an answer:
+
+| Engine | Download | Memory | Short answer | Long first sentence (8 s of speech) |
+|---|---|---|---|---|
+| Kokoro, `full` | 326 MB | about 900 MB | 0.3 s | 1.0 s |
+| Kokoro, `small` | 92 MB | about 500 MB | 0.15 s | 0.5 s |
+| Piper | 64 MB | about 400 MB | 0.03 s | 0.1 s |
+
+Kokoro was not tried on a Raspberry Pi. It is probably too slow there, so use Piper.
+
+If a name or word is pronounced wrongly, write how it sounds. This works with both engines, and capitals
+do not matter:
+
+```toml
+[speech.pronunciations]
+"Goethe" = "Gurta"
+"Kanye West" = "Kahn yay West"
+```
+
+Some trial is needed, because the engine reads the new spelling by its own rules. The display and the
+terminal still show the original word.
+
 ## Using Claude
 
 Claude can answer instead of the local language model, which is then not needed. It is off by default. It
@@ -228,6 +274,8 @@ speaker <- text to speech <- reply / timer announcement
 ```
 
 - `contracts.py` holds the shared types. Modules depend on it, not on each other.
+- `speech/kokoro.py` and `speech/piper.py` are the two engines for text to speech. Another engine is a
+  class with the method `synthesize`, plus its name in `config.py` and in `_synthesizer` in `cli.py`.
 - `Assistant` asks each tier in turn. A tier returns nothing when it cannot answer, and the next
   tier tries.
 - `IntentRouter` matches phrases that a plugin supplies. `LightRouter` compares the meaning of the
@@ -375,8 +423,8 @@ If the SearXNG request fails, the assistant falls back to `ddgs`.
 - The assistant cannot be interrupted while it is speaking. It does not listen while it speaks or
   thinks.
 - Only English is supported.
-- `piper-tts` is licensed under GPL-3.0-or-later. The project has no licence file yet, so the
-  licence of the whole program is not decided.
+- `piper-tts` is licensed under GPL-3.0-or-later. Kokoro (Apache-2.0) also uses the espeak-ng that is
+  part of it. The project has no licence file yet, so the licence of the whole program is not decided.
 
 ## Development
 
