@@ -114,6 +114,10 @@ class LLMAgent:
         )
         self._last_reply = self._clock()
 
+    def forget(self) -> None:
+        """Forget every earlier exchange."""
+        self._history.clear()
+
     def _forget_old_exchanges(self) -> None:
         if self._clock() - self._last_reply > self._history_seconds:
             self._history.clear()

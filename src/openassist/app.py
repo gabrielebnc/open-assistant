@@ -7,6 +7,8 @@ from types import TracebackType
 from typing import Self
 
 from openassist.assistant import Assistant
+from openassist.claude.connector import ClaudeConnector
+from openassist.claude.tier import SYSTEM_PROMPT, ClaudeTier
 from openassist.config import Config
 from openassist.contracts import Responder
 from openassist.display.conversation import Conversation
@@ -26,7 +28,7 @@ def light_model_dir(config: Config) -> Path:
 
 
 class App:
-    """A composed assistant. Leaving the context closes its plugins and its chat client."""
+    """A composed assistant. Leaving the context closes its plugins and its language models."""
 
     def __init__(
         self,
@@ -34,11 +36,13 @@ class App:
         registry: ToolRegistry,
         client: ChatClient,
         display: DisplayServer | None = None,
+        claude: ClaudeConnector | None = None,
     ) -> None:
         self.assistant = assistant
         self.registry = registry
         self.display = display
         self._client = client
+        self._claude = claude
 
     def __enter__(self) -> Self:
         return self
@@ -52,6 +56,8 @@ class App:
         try:
             if self.display:
                 self.display.close()
+            if self._claude:
+                self._claude.close()
             self.registry.close()
         finally:
             self._client.close()
@@ -109,5 +115,13 @@ def build_app(
             )
         else:
             logger.warning("The light model is missing or damaged. Run: openassist setup")
-    assistant = Assistant([*tiers, agent], conversation.add)
-    return App(assistant, registry, client, _serve_panels(config, registry, conversation))
+    claude = None
+    if config.claude.enabled:
+        claude = ClaudeConnector(config.claude, SYSTEM_PROMPT)
+        tiers.append(
+            ClaudeTier(claude, agent, on_notice=lambda text: conversation.add("assistant", text))
+        )
+    else:
+        tiers.append(agent)
+    assistant = Assistant(tiers, conversation.add)
+    return App(assistant, registry, client, _serve_panels(config, registry, conversation), claude)

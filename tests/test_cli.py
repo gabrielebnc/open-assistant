@@ -403,6 +403,26 @@ def test_doctor_passes(
     assert all(line.startswith("ok ") for line in output)
 
 
+@pytest.mark.parametrize("signed_in", [True, False])
+def test_doctor_checks_claude_when_it_is_enabled(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+    signed_in: bool,
+) -> None:
+    prepare_healthy_system(tmp_path, monkeypatch)
+    monkeypatch.setattr(cli, "is_signed_in", lambda: signed_in)
+    config = write_config(tmp_path, "claude.enabled = true")
+
+    assert cli.main(["--config", config, "doctor"]) == (0 if signed_in else 1)
+
+    output = capsys.readouterr().out
+    assert "LLM server" not in output  # optional with Claude
+    (line,) = [line for line in output.splitlines() if "Claude" in line]
+    hint = "install Claude Code, then run: claude auth login"
+    assert line == ("ok    Claude" if signed_in else f"FAIL  Claude: {hint}")
+
+
 @pytest.mark.parametrize("damaged", ["Light model", "Whisper model", "voice"])
 def test_doctor_reports_a_damaged_model(
     tmp_path: Path,
