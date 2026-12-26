@@ -101,9 +101,16 @@ the window in another terminal:
 openassist display
 ```
 
-Drag a panel by its title to move it, float it or stack it with other panels. Close a panel with its
-close button. The menu "Panels", in the menu bar at the top of the screen, brings closed panels back.
-The layout is saved, so it is the same after a restart.
+The window is a grid of 10 by 6 square cells, and every panel covers whole cells:
+
+- Drag a panel by its title to move it. Drop it on another panel to swap the two. The Time panel has no
+  title and can be dragged anywhere.
+- Drag an edge or a corner to resize a panel. The panels next to it get smaller to make room.
+- Point at a panel to see its close button. The menu "Panels", in the menu bar at the top of the screen,
+  brings closed panels back.
+
+The layout is saved, so it is the same after a restart. The colours follow the light or dark mode of the
+Mac.
 
 A display for another device can use the same protocol. The protocol is described in
 `docs/display-protocol.md`. The assistant accepts only programs on this computer for now, so another
