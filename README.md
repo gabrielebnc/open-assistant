@@ -79,9 +79,13 @@ This works with no language model running.
 
 ## Display
 
-The display shows the panels of the assistant in a window. On this Mac, the window has five panels:
-Time, Timers, Shopping, To-do and Conversation. The Conversation panel shows what was heard and
+The display shows the panels of the assistant in a window. On this Mac, the window has six panels:
+Time, Timers, Shopping, To-do, Conversation and Listening. The Conversation panel shows what was heard and
 answered, which helps to see recognition mistakes.
+
+The Listening panel lights up in green when the assistant has heard the wake word, and stays lit while it
+listens to your request. It goes dark when you have finished, or after 4 seconds if you say nothing. Text
+mode has no wake word, so this panel is not there.
 
 To open the window with the assistant, add `--display`:
 
@@ -106,13 +110,14 @@ openassist display
 
 The window is a grid of 10 by 6 square cells, and every panel covers whole cells:
 
-- Drag a panel by its title to move it. Drop it on another panel to swap the two. The Time panel has no
-  title and can be dragged anywhere.
+- Drag a panel by its title to move it. Drop it on another panel to swap the two. The Time and Listening
+  panels have no title and can be dragged anywhere.
 - Drag an edge or a corner to resize a panel. The panels next to it get smaller to make room.
 - Point at a panel to see its close button. The menu "Panels", in the menu bar at the top of the screen,
   brings closed panels back.
 
-The layout is saved, so it is the same after a restart. The colours follow the light or dark mode of the
+The layout is saved, so it is the same after a restart. A new panel goes to a free space, or else takes half
+of the largest panel. The colours follow the light or dark mode of the
 Mac.
 
 A display for another device can use the same protocol. The protocol is described in
@@ -286,8 +291,8 @@ speaker <- text to speech <- reply / timer announcement
 - The other tiers call tools through one `ToolRegistry`, so each tool is written once.
 - The first two tiers report their answers to `LLMAgent`, so that "and in London?" works after them.
 - Plugins are found through the Python entry point group `openassist.plugins`.
-- `DisplayServer` offers the panels of the plugins and the conversation on `127.0.0.1`, as JSON over
-  HTTP. See `docs/display-protocol.md`.
+- `DisplayServer` offers the panels of the plugins, the conversation and whether the assistant is
+  listening on `127.0.0.1`, as JSON over HTTP. See `docs/display-protocol.md`.
 - `window/` is the display for this Mac, made with Qt. It imports nothing else from openassist, so
   another display can replace it.
 
