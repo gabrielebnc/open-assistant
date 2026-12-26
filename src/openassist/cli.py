@@ -13,6 +13,7 @@ import numpy as np
 from pydantic import ValidationError
 
 from openassist.app import App, build_app, light_model_dir
+from openassist.claude.connector import is_signed_in
 from openassist.config import DEFAULT_CONFIG_PATH, Config, load_config
 from openassist.contracts import FRAME_SAMPLES, SAMPLE_RATE
 from openassist.display.launcher import WINDOW_MISSING, window
@@ -244,7 +245,11 @@ def _doctor(config: Config) -> int:
             plugins_loaded,
             "see the errors above and the plugin settings in the configuration",
         ),
-        ("LLM server", _check_server(config), "run scripts/run-llm.sh"),
+        (
+            ("Claude", is_signed_in(), "install Claude Code, then run: claude auth login")
+            if config.claude.enabled
+            else ("LLM server", _check_server(config), "run scripts/run-llm.sh")
+        ),
         ("Light model", _check_light_model(config), "openassist setup"),
         (
             "Speech models",

@@ -1,7 +1,12 @@
 import logging
+import os
 import re
+import shlex
+import socket
+import sys
 from pathlib import Path
 
+import httpx
 import numpy as np
 import pytest
 from numpy.typing import NDArray
@@ -9,8 +14,11 @@ from numpy.typing import NDArray
 from openassist import app as app_module
 from openassist.app import build_app
 from openassist.assistant import LLM_UNAVAILABLE, Assistant
-from openassist.config import Config, LightConfig, LLMConfig
+from openassist.claude.connector import ErrorCode
+from openassist.claude.tier import FORGOTTEN, REASONS
+from openassist.config import ClaudeConfig, Config, DisplayConfig, LightConfig, LLMConfig
 from openassist.contracts import LLMUnavailableError
+from openassist.llm.agent import LLMAgent
 from openassist.llm.client import ChatClient
 
 
@@ -119,6 +127,13 @@ def test_built_app_without_a_language_model(
     assert slow == []
 
 
+def free_port() -> int:
+    with socket.socket() as sock:
+        sock.bind(("127.0.0.1", 0))
+        port: int = sock.getsockname()[1]
+        return port
+
+
 def no_op(*args: object) -> None:
     return None
 
@@ -152,3 +167,32 @@ def test_built_app_with_the_light_model(monkeypatch: pytest.MonkeyPatch, tmp_pat
     with build_app(config, announce=no_op, on_slow_tool=no_op) as app:
         assert app.assistant.handle("got the time").startswith("It's ")
         assert app.assistant.handle("who won the match") == LLM_UNAVAILABLE
+
+
+def test_built_app_with_claude(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
+    fake = shlex.join([sys.executable, str(Path(__file__).parent / "fake_claude.py")])
+    program = tmp_path / "bin" / "claude"
+    program.parent.mkdir()
+    program.write_text(f'#!/bin/sh\nexec {fake} "$@"\n')
+    program.chmod(0o755)
+    monkeypatch.setenv("PATH", f"{program.parent}{os.pathsep}{os.environ['PATH']}")
+    config = Config(
+        data_dir=tmp_path,
+        claude=ClaudeConfig(enabled=True),
+        light=LightConfig(enabled=False),
+        llm=LLMConfig(base_url="http://127.0.0.1:1/v1"),
+        display=DisplayConfig(mode="serve", port=free_port()),
+    )
+    with build_app(config, announce=no_op, on_slow_tool=no_op) as app:
+        assert app.assistant.handle("what time is it").startswith("It's ")
+        assert app.assistant.handle("how tall is Etna").startswith("1: ")
+        assert app.assistant.handle("and Vesuvius").startswith("2: ")
+        assert app.assistant.handle("forget that") == FORGOTTEN
+        assert app.assistant.handle("how tall is Etna").startswith("1: ")
+        assert app.assistant.handle("offline") == REASONS[ErrorCode.UNAVAILABLE]
+        monkeypatch.setattr(LLMAgent, "respond", lambda self, text: "A local answer.")
+        assert app.assistant.handle("401") == "A local answer."
+        assert app.assistant.handle("how tall is Etna").startswith("1: ")
+        assert app.display
+        shown = httpx.get(f"{app.display.url}/panels", trust_env=False).text
+        assert REASONS[ErrorCode.AUTH] in shown
