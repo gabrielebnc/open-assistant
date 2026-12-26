@@ -1,23 +1,27 @@
 """The speech modules with their real models, on synthesized speech."""
 
 import os
+import re
 import subprocess
 import sys
 from collections import deque
 from collections.abc import Callable
 from datetime import datetime
 from pathlib import Path
+from typing import Literal
 
 import numpy as np
 import pytest
 
 from openassist.config import Config
-from openassist.contracts import FRAME_SAMPLES, SAMPLE_RATE, Pcm, Plugin
+from openassist.contracts import FRAME_SAMPLES, SAMPLE_RATE, Pcm, Plugin, Synthesizer
 from openassist.intents import IntentRouter
 from openassist.plugins import clock, timers
 from openassist.registry import ToolRegistry
+from openassist.speech.kokoro import KokoroSynthesizer, kokoro_files
 from openassist.speech.piper import PiperSynthesizer
 from openassist.speech.recorder import UtteranceRecorder
+from openassist.speech.spoken_text import SpokenText
 from openassist.speech.stt import WhisperTranscriber, whisper_model_path
 from openassist.speech.vad import SileroVad
 from openassist.speech.wake import MicroWakeWordDetector
@@ -60,7 +64,7 @@ class FakeTimer:
 @pytest.fixture(scope="session")
 def synthesizer() -> PiperSynthesizer:
     config = Config()
-    return PiperSynthesizer(config.speech.tts_voice, config.data_dir / "voices")
+    return PiperSynthesizer(config.speech.piper_voice, config.data_dir / "voices")
 
 
 @pytest.fixture(scope="session")
@@ -83,8 +87,8 @@ def transcriber() -> WhisperTranscriber:
     return WhisperTranscriber("base.en", Config().data_dir / "whisper")
 
 
-def speak(synthesizer: PiperSynthesizer, sentence: str) -> MemorySource:
-    """The sentence as microphone frames, with silence before and after it."""
+def spoken(synthesizer: Synthesizer, sentence: str) -> Pcm:
+    """The sentence as the microphone would record it, with silence before and after it."""
     clips = list(synthesizer.synthesize(sentence))
     samples = np.concatenate([clip.samples for clip in clips])
     sample_rate = clips[0].sample_rate
@@ -93,7 +97,11 @@ def speak(synthesizer: PiperSynthesizer, sentence: str) -> MemorySource:
     resampled = np.interp(times, np.arange(len(samples)) / sample_rate, samples).astype(np.int16)
     before = np.zeros(SAMPLE_RATE, dtype=np.int16)
     after = np.zeros(2 * SAMPLE_RATE, dtype=np.int16)
-    return MemorySource(np.concatenate([before, resampled, after]))
+    return np.concatenate([before, resampled, after])
+
+
+def speak(synthesizer: Synthesizer, sentence: str) -> MemorySource:
+    return MemorySource(spoken(synthesizer, sentence))
 
 
 def wait_for_wake_word(wake: MicroWakeWordDetector, source: MemorySource) -> list[Pcm] | None:
@@ -191,12 +199,33 @@ def test_other_speech_does_not_wake(
     assert wait_for_wake_word(wake, source) is None
 
 
+@pytest.mark.parametrize("voice", ["af_heart", "bf_emma"])
+@pytest.mark.parametrize("model", ["full", "small"])
+def test_kokoro_is_understood(
+    transcriber: WhisperTranscriber, model: Literal["full", "small"], voice: str
+) -> None:
+    kokoro = KokoroSynthesizer(model, voice, Config().data_dir / "kokoro")
+    synthesizer = SpokenText(kokoro, {})
+
+    for sentence in (
+        "Barack Obama was the 44th president of the United States.",
+        "Sorry, I don't have an answer for that.",
+    ):
+        heard = transcriber.transcribe(spoken(synthesizer, sentence))
+        assert re.findall(r"[\w']+", heard.lower()) == re.findall(r"[\w']+", sentence.lower())
+
+
 def test_silence_is_transcribed_as_nothing(transcriber: WhisperTranscriber) -> None:
     assert transcriber.transcribe(np.zeros(2 * SAMPLE_RATE, dtype=np.int16)) == ""
 
 
 def run_and_fail(
-    tmp_path: Path, *, stt_model: str = "base.en", setup: str = "", proxy: str | None = None
+    tmp_path: Path,
+    *,
+    stt_model: str = "base.en",
+    tts_engine: str = "piper",
+    setup: str = "",
+    proxy: str | None = None,
 ) -> "subprocess.CompletedProcess[str]":
     """Run `openassist run` where loading fails, after the Python statements in `setup`.
 
@@ -205,7 +234,8 @@ def run_and_fail(
     """
     config = tmp_path / "config.toml"
     config.write_text(
-        f"data_dir = '{tmp_path}'\n[light]\nenabled = false\n[speech]\nstt_model = '{stt_model}'\n",
+        f"data_dir = '{tmp_path}'\n[light]\nenabled = false\n"
+        f"[speech]\nstt_model = '{stt_model}'\ntts_engine = '{tts_engine}'\n",
         encoding="utf-8",
     )
     program = f"import sys\n{setup}\nfrom openassist.cli import main\nsys.exit(main(sys.argv[1:]))"
@@ -269,6 +299,20 @@ def test_run_reports_a_damaged_voice(tmp_path: Path) -> None:
 
     assert result.returncode == 1
     assert f"{voice} is not a working Piper voice" in result.stderr
+
+
+@pytest.mark.usefixtures("transcriber")
+def test_run_reports_a_damaged_kokoro_file(tmp_path: Path) -> None:
+    copy_whisper_model(tmp_path)
+    directory = tmp_path / "kokoro"
+    directory.mkdir()
+    for path in kokoro_files("full", "af_heart", directory):
+        path.write_bytes(b"x")
+
+    result = run_and_fail(tmp_path, tts_engine="kokoro")
+
+    assert result.returncode == 1
+    assert f"{directory} has a damaged Kokoro file" in result.stderr
 
 
 @pytest.mark.usefixtures("transcriber")

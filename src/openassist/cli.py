@@ -15,14 +15,16 @@ from pydantic import ValidationError
 from openassist.app import App, build_app, light_model_dir
 from openassist.claude.connector import is_signed_in
 from openassist.config import DEFAULT_CONFIG_PATH, Config, load_config
-from openassist.contracts import FRAME_SAMPLES, SAMPLE_RATE
+from openassist.contracts import FRAME_SAMPLES, SAMPLE_RATE, Synthesizer
 from openassist.display.launcher import WINDOW_MISSING, window
 from openassist.light.encoder import download_light_model, light_model_files, light_model_is_ready
 from openassist.registry import load_plugins
+from openassist.speech.kokoro import KokoroSynthesizer, kokoro_files
 from openassist.speech.microphone import MicrophoneSource
 from openassist.speech.piper import PiperSynthesizer
 from openassist.speech.player import SpeakerPlayer, tone
 from openassist.speech.recorder import UtteranceRecorder
+from openassist.speech.spoken_text import SpokenText
 from openassist.speech.stt import WhisperTranscriber, is_whisper_model, whisper_model_path
 from openassist.speech.vad import SileroVad
 from openassist.speech.wake import MicroWakeWordDetector
@@ -155,9 +157,24 @@ def _whisper_file(config: Config) -> Path:
     return whisper_model_path(config.speech.stt_model, _whisper_dir(config))
 
 
-def _voice_files(config: Config) -> tuple[Path, Path]:
-    voice = config.speech.tts_voice
-    return _voices_dir(config) / f"{voice}.onnx", _voices_dir(config) / f"{voice}.onnx.json"
+def _kokoro_dir(config: Config) -> Path:
+    return config.data_dir / "kokoro"
+
+
+def _voice_files(config: Config) -> tuple[Path, ...]:
+    speech = config.speech
+    if speech.tts_engine == "kokoro":
+        return kokoro_files(speech.kokoro_model, speech.kokoro_voice, _kokoro_dir(config))
+    voice = _voices_dir(config) / f"{speech.piper_voice}.onnx"
+    return voice, voice.with_name(f"{voice.name}.json")
+
+
+def _synthesizer(config: Config) -> Synthesizer:
+    """The engine that the configuration names. Creating it downloads what is missing."""
+    speech = config.speech
+    if speech.tts_engine == "kokoro":
+        return KokoroSynthesizer(speech.kokoro_model, speech.kokoro_voice, _kokoro_dir(config))
+    return PiperSynthesizer(speech.piper_voice, _voices_dir(config))
 
 
 def _run(config: Config) -> int:
@@ -188,7 +205,7 @@ def _run_voice(config: Config) -> int:
             wake=wake,
             recorder=UtteranceRecorder(SileroVad()),
             transcriber=WhisperTranscriber(speech.stt_model, _whisper_dir(config)),
-            synthesizer=PiperSynthesizer(speech.tts_voice, _voices_dir(config)),
+            synthesizer=SpokenText(_synthesizer(config), speech.pronunciations),
             player=SpeakerPlayer(),
             respond=respond,
             heard_chime=tone([880]),
@@ -221,7 +238,7 @@ def _setup(config: Config) -> int:
     try:
         # Creating them downloads whatever is missing.
         WhisperTranscriber(config.speech.stt_model, _whisper_dir(config))
-        PiperSynthesizer(config.speech.tts_voice, _voices_dir(config))
+        _synthesizer(config)
     except ImportError:
         logger.debug("Could not import a voice library", exc_info=True)
         print(_VOICE_MISSING, file=sys.stderr)
@@ -315,7 +332,7 @@ def _check_models(config: Config) -> bool:
     try:
         if not is_whisper_model(_whisper_file(config)):
             return False
-        PiperSynthesizer(config.speech.tts_voice, _voices_dir(config))
+        _synthesizer(config)
     except (ImportError, OSError):
         logger.debug("Could not check the speech models", exc_info=True)
         return False

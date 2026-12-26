@@ -41,7 +41,11 @@ class SpeechConfig(_Section):
     wake_word: Literal["hey_jarvis", "hey_mycroft", "okay_nabu", "alexa"] = "hey_jarvis"
     wake_cutoff: float = Field(default=0.8, gt=0, lt=1)
     stt_model: str = "base.en"
-    tts_voice: str = "en_US-ljspeech-medium"
+    tts_engine: Literal["kokoro", "piper"] = "kokoro"
+    kokoro_voice: str = Field(default="af_heart", pattern="^[ab][fm]_[a-z]+$")
+    kokoro_model: Literal["full", "small"] = "full"
+    piper_voice: str = "en_US-ljspeech-medium"
+    pronunciations: dict[Annotated[str, Field(min_length=1)], str] = Field(default_factory=dict)
 
 
 class DisplayConfig(_Section):

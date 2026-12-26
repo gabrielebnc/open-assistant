@@ -241,6 +241,7 @@ def install_fake_speech(monkeypatch: pytest.MonkeyPatch) -> FakeSpeech:
         ("MicroWakeWordDetector", FakeWake()),
         ("SileroVad", FakeVad()),
         ("WhisperTranscriber", FakeTranscriber()),
+        ("KokoroSynthesizer", FakeSynthesizer(speech)),
         ("PiperSynthesizer", FakeSynthesizer(speech)),
         ("SpeakerPlayer", FakePlayer(speech)),
     ):
@@ -260,7 +261,8 @@ def test_run_connects_the_speech_parts_to_the_assistant(
     data_dir = tmp_path / "data"
     assert speech.built["MicroWakeWordDetector"] == ("hey_jarvis", 0.8)
     assert speech.built["WhisperTranscriber"] == ("base.en", data_dir / "whisper")
-    assert speech.built["PiperSynthesizer"] == ("en_US-ljspeech-medium", data_dir / "voices")
+    assert speech.built["KokoroSynthesizer"] == ("full", "af_heart", data_dir / "kokoro")
+    assert "PiperSynthesizer" not in speech.built
     assert [reply[:5] for reply in speech.spoken] == ["It's "]
     np.testing.assert_array_equal(speech.played[0].samples, tone([880]).samples)
     assert not speech.microphone_open
@@ -307,17 +309,64 @@ def test_missing_voice_extra_exits_2(
     )
 
 
-def test_setup_creates_both_models_and_prints_their_paths(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+def test_run_uses_the_chosen_engine_and_pronunciations(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     speech = install_fake_speech(monkeypatch)
+    speech.frames = [frame(0)]
 
-    assert cli.main(["--config", write_config(tmp_path), "setup"]) == 0
+    def fake_build_app(
+        config: Config, *, announce: Callable[[str], None], on_slow_tool: Callable[[], None]
+    ) -> FakeApp:
+        announce("Goethe is ready at 3:05.")
+        return FakeApp(lambda text: "")
 
-    assert set(speech.built) == {"WhisperTranscriber", "PiperSynthesizer"}
+    monkeypatch.setattr(cli, "build_app", fake_build_app)
+    settings = 'speech.tts_engine = "piper"\nspeech.pronunciations.Goethe = "Gurta"'
+
+    assert cli.main(["--config", write_config(tmp_path, settings), "run"]) == 0
+
+    assert speech.built["PiperSynthesizer"] == (
+        "en_US-ljspeech-medium",
+        tmp_path / "data" / "voices",
+    )
+    assert "KokoroSynthesizer" not in speech.built
+    assert speech.spoken == ["Gurta is ready at 3 oh 5."]
+
+
+@pytest.mark.parametrize(
+    ("engine", "built", "files"),
+    [
+        (
+            "kokoro",
+            "KokoroSynthesizer",
+            ["kokoro/model.onnx", "kokoro/af_heart.bin", "kokoro/tokenizer.json"],
+        ),
+        (
+            "piper",
+            "PiperSynthesizer",
+            ["voices/en_US-ljspeech-medium.onnx", "voices/en_US-ljspeech-medium.onnx.json"],
+        ),
+    ],
+)
+def test_setup_creates_both_models_and_prints_their_paths(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+    engine: str,
+    built: str,
+    files: list[str],
+) -> None:
+    speech = install_fake_speech(monkeypatch)
+    config = write_config(tmp_path, f'speech.tts_engine = "{engine}"')
+
+    assert cli.main(["--config", config, "setup"]) == 0
+
+    assert set(speech.built) == {"WhisperTranscriber", built}
     output = capsys.readouterr().out
     assert str(tmp_path / "data" / "whisper" / "ggml-base.en.bin") in output
-    assert str(tmp_path / "data" / "voices" / "en_US-ljspeech-medium.onnx") in output
+    voices = [line for line in output.splitlines() if line.startswith("Voice: ")]
+    assert voices == [f"Voice: {tmp_path / 'data' / name}" for name in files]
     assert "Light model" not in output
 
 
@@ -370,8 +419,9 @@ def prepare_healthy_system(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> F
     speech.frames = [frame(1)] * 32
     for name in (
         "whisper/ggml-base.en.bin",
-        "voices/en_US-ljspeech-medium.onnx",
-        "voices/en_US-ljspeech-medium.onnx.json",
+        "kokoro/model.onnx",
+        "kokoro/af_heart.bin",
+        "kokoro/tokenizer.json",
     ):
         path = tmp_path / "data" / name
         path.parent.mkdir(parents=True, exist_ok=True)
@@ -437,7 +487,7 @@ def test_doctor_reports_a_damaged_model(
     if damaged == "Whisper model":
         monkeypatch.setattr(cli, "is_whisper_model", lambda path: False)
     elif damaged == "voice":
-        monkeypatch.setattr(cli, "PiperSynthesizer", fail)
+        monkeypatch.setattr(cli, "KokoroSynthesizer", fail)
     config = write_config(tmp_path, light=damaged == "Light model")
 
     assert cli.main(["--config", config, "doctor"]) == 1
