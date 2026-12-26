@@ -17,6 +17,7 @@ from openassist.claude.connector import is_signed_in
 from openassist.config import DEFAULT_CONFIG_PATH, Config, load_config
 from openassist.contracts import FRAME_SAMPLES, SAMPLE_RATE, Synthesizer
 from openassist.display.launcher import WINDOW_MISSING, window
+from openassist.display.listening import Listening
 from openassist.light.encoder import download_light_model, light_model_files, light_model_is_ready
 from openassist.registry import load_plugins
 from openassist.speech.kokoro import KokoroSynthesizer, kokoro_files
@@ -193,9 +194,15 @@ def _run_voice(config: Config) -> int:
     speech = config.speech
     _show("Loading speech models")
     source = MicrophoneSource()
+    listening = Listening(speech.wake_word.replace("_", " ").title())
 
     def respond(text: str) -> str:
         return app.assistant.handle(text)  # `app` is built below, because it needs the loop
+
+    def show_listening(is_listening: bool) -> None:
+        listening.is_on = is_listening
+        if app.display:
+            app.display.refresh()
 
     try:
         # Kept in a variable: Python crashes if this detector is freed while an error is raised.
@@ -211,12 +218,16 @@ def _run_voice(config: Config) -> int:
             heard_chime=tone([880]),
             alert_chime=tone([660, 880, 660, 880]),
             on_status=_show,
+            on_listening=show_listening,
         )
     except (OSError, ValueError) as error:
         return _speech_error(error)
     try:
         app = build_app(
-            config, announce=loop.announce, on_slow_tool=lambda: loop.say(_SLOW_TOOL_NOTICE)
+            config,
+            announce=loop.announce,
+            on_slow_tool=lambda: loop.say(_SLOW_TOOL_NOTICE),
+            panels=[listening.panel()],
         )
     except ValueError as error:
         return _config_error(_describe(error))

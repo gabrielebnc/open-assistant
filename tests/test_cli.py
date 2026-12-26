@@ -3,7 +3,7 @@ import logging
 import socket
 import subprocess
 import sys
-from collections.abc import Callable, Iterator
+from collections.abc import Callable, Iterator, Mapping, Sequence
 from contextlib import contextmanager
 from pathlib import Path
 from types import ModuleType, TracebackType
@@ -15,7 +15,8 @@ import pytest
 
 from openassist import cli
 from openassist.config import Config
-from openassist.contracts import FRAME_SAMPLES, AudioClip, Pcm
+from openassist.contracts import FRAME_SAMPLES, AudioClip, Panel, Pcm
+from openassist.display.server import DisplayServer
 from openassist.speech.player import tone
 
 VOICE_LIBRARIES = ("sounddevice", "pywhispercpp", "piper_tts", "pymicro_wakeword", "pysilero_vad")
@@ -270,6 +271,28 @@ def test_run_connects_the_speech_parts_to_the_assistant(
     assert "Ready\nListening\nYou: what time is it\nAssistant: It's " in output
 
 
+def test_run_shows_when_it_listens(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    speech = install_fake_speech(monkeypatch)
+    speech.frames = [frame(0), frame(2), *[frame(1)] * 8, *[frame(0)] * 30]
+    shown: list[Mapping[str, Any]] = []
+
+    def record(server: DisplayServer) -> None:
+        shown.append(server._server.panels["listening"].read())
+
+    monkeypatch.setattr(DisplayServer, "refresh", record)
+    with socket.socket() as sock:
+        sock.bind(("127.0.0.1", 0))
+        port = sock.getsockname()[1]
+    settings = f'display.mode = "serve"\ndisplay.port = {port}\nspeech.wake_word = "okay_nabu"'
+
+    assert cli.main(["--config", write_config(tmp_path, settings), "run"]) == 0
+
+    assert shown == [
+        {"listening": True, "wake_word": "Okay Nabu"},
+        {"listening": False, "wake_word": "Okay Nabu"},
+    ]
+
+
 def test_run_speaks_announcements_and_slow_tool_notice(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
@@ -277,7 +300,11 @@ def test_run_speaks_announcements_and_slow_tool_notice(
     speech.frames = [frame(0)]
 
     def fake_build_app(
-        config: Config, *, announce: Callable[[str], None], on_slow_tool: Callable[[], None]
+        config: Config,
+        *,
+        announce: Callable[[str], None],
+        on_slow_tool: Callable[[], None],
+        panels: Sequence[Panel],
     ) -> FakeApp:
         on_slow_tool()
         announce("Timer done: pasta.")
@@ -316,7 +343,11 @@ def test_run_uses_the_chosen_engine_and_pronunciations(
     speech.frames = [frame(0)]
 
     def fake_build_app(
-        config: Config, *, announce: Callable[[str], None], on_slow_tool: Callable[[], None]
+        config: Config,
+        *,
+        announce: Callable[[str], None],
+        on_slow_tool: Callable[[], None],
+        panels: Sequence[Panel],
     ) -> FakeApp:
         announce("Goethe is ready at 3:05.")
         return FakeApp(lambda text: "")
