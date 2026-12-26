@@ -1,6 +1,6 @@
 import logging
 import threading
-from collections.abc import Sequence
+from collections.abc import Iterator, Sequence
 
 import numpy as np
 import pytest
@@ -68,10 +68,10 @@ class Fakes:
         return self.transcript
 
     # Synthesizer
-    def synthesize(self, text: str) -> AudioClip:
+    def synthesize(self, text: str) -> Iterator[AudioClip]:
         if text in self.broken_text:
             raise RuntimeError("synthesis failed")
-        return clip(text)
+        yield clip(text)
 
     # AudioPlayer
     def play(self, audio: AudioClip) -> None:
@@ -218,6 +218,27 @@ def test_say_does_nothing_for_empty_text(fakes: Fakes) -> None:
     make_loop(fakes).say("")
 
     assert fakes.events == []
+
+
+def test_the_next_part_is_prepared_while_one_is_played() -> None:
+    prepared = threading.Event()
+    played: list[str] = []
+
+    class Parts(Fakes):
+        def synthesize(self, text: str) -> Iterator[AudioClip]:
+            yield clip("One.")
+            prepared.set()
+            yield clip("Two.")
+            raise RuntimeError("synthesis failed")
+
+        def play(self, audio: AudioClip) -> None:
+            assert prepared.wait(timeout=5)
+            played.append(clip_name(audio))
+
+    with pytest.raises(RuntimeError, match="synthesis failed"):
+        make_loop(Parts()).say("One. Two. Three.")
+
+    assert played == ["One.", "Two."]
 
 
 def test_announcement_is_played_three_times_five_seconds_apart(fakes: Fakes) -> None:

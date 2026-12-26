@@ -1,7 +1,7 @@
 """Contracts shared by every module. Modules depend on this file, not on each other."""
 
 import re
-from collections.abc import Callable, Mapping
+from collections.abc import Callable, Iterator, Mapping
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any, Literal, Protocol
@@ -168,7 +168,9 @@ class Transcriber(Protocol):
 
 
 class Synthesizer(Protocol):
-    def synthesize(self, text: str) -> AudioClip: ...
+    """Turns text into speech, in parts that are played one after the other."""
+
+    def synthesize(self, text: str) -> Iterator[AudioClip]: ...
 
 
 class AudioPlayer(Protocol):

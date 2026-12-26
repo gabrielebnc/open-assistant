@@ -20,10 +20,10 @@ from openassist.display.launcher import WINDOW_MISSING, window
 from openassist.light.encoder import download_light_model, light_model_files, light_model_is_ready
 from openassist.registry import load_plugins
 from openassist.speech.microphone import MicrophoneSource
+from openassist.speech.piper import PiperSynthesizer
 from openassist.speech.player import SpeakerPlayer, tone
 from openassist.speech.recorder import UtteranceRecorder
 from openassist.speech.stt import WhisperTranscriber, is_whisper_model, whisper_model_path
-from openassist.speech.tts import PiperSynthesizer
 from openassist.speech.vad import SileroVad
 from openassist.speech.wake import MicroWakeWordDetector
 from openassist.voice_loop import VoiceLoop

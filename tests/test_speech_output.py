@@ -11,9 +11,9 @@ import numpy as np
 import pytest
 
 from openassist.contracts import AudioClip, Pcm
+from openassist.speech.piper import PiperSynthesizer
 from openassist.speech.player import SpeakerPlayer, tone
 from openassist.speech.stt import WhisperTranscriber, clean_transcript, is_whisper_model
-from openassist.speech.tts import PiperSynthesizer
 
 
 def fake_module(monkeypatch: pytest.MonkeyPatch, name: str, **attributes: Any) -> None:
@@ -305,24 +305,18 @@ def test_synthesizer_creates_voices_directory(piper: PiperLog, tmp_path: Path) -
     assert voices_dir.is_dir()
 
 
-def test_synthesize_puts_silence_between_chunks(piper: PiperLog, tmp_path: Path) -> None:
-    piper.chunks = [Chunk(np.full(3, value, dtype=np.int16)) for value in (1, 2, 3)]
+def test_synthesize_gives_each_sentence_with_a_pause(piper: PiperLog, tmp_path: Path) -> None:
+    piper.chunks = [Chunk(np.full(3, value, dtype=np.int16)) for value in (1, 2)]
 
-    clip = PiperSynthesizer("v", tmp_path).synthesize("One. Two. Three.")
+    clips = list(PiperSynthesizer("v", tmp_path).synthesize("One. Two."))
 
-    silence = [0] * 150
-    assert piper.texts == ["One. Two. Three."]
-    assert clip.sample_rate == 1000
-    assert clip.samples.dtype == np.int16
-    assert clip.samples.tolist() == [1] * 3 + silence + [2] * 3 + silence + [3] * 3
+    assert piper.texts == ["One. Two."]
+    assert [clip.samples.tolist() for clip in clips] == [[1] * 3 + [0] * 150, [2] * 3 + [0] * 150]
+    assert all(clip.samples.dtype == np.int16 and clip.sample_rate == 1000 for clip in clips)
 
 
-def test_synthesize_without_chunks_returns_empty_clip(piper: PiperLog, tmp_path: Path) -> None:
-    clip = PiperSynthesizer("v", tmp_path).synthesize("")
-
-    assert clip.samples.size == 0
-    assert clip.samples.dtype == np.int16
-    assert clip.sample_rate == 22_050
+def test_synthesize_without_chunks_gives_no_clips(piper: PiperLog, tmp_path: Path) -> None:
+    assert list(PiperSynthesizer("v", tmp_path).synthesize("")) == []
 
 
 @pytest.fixture
