@@ -37,6 +37,8 @@ class Card(QWidget):
         self.view = view
         self.smallest = view.smallest
         self._grabbed: tuple[_Edges, QPoint] | None = None
+        self._is_lit = False
+        view.lit.connect(self._light)
         self.setMouseTracking(True)
         self.setAccessibleName(title)
         layout = QVBoxLayout(self)
@@ -58,6 +60,14 @@ class Card(QWidget):
         self.close_button.setCursor(Qt.CursorShape.ArrowCursor)
         self.close_button.hide()
         view.setCursor(Qt.CursorShape.ArrowCursor)  # not the one of the edge crossed last
+
+    def _light(self, is_lit: bool) -> None:
+        self._is_lit = is_lit
+        # Else the button could not be seen on the accent colour.
+        self.close_button.setStyleSheet(
+            "QToolButton:!hover { color: palette(base); }" if is_lit else ""
+        )
+        self.update()
 
     def _edges_at(self, point: QPoint) -> _Edges:
         x, y = point.x(), point.y()
@@ -106,13 +116,13 @@ class Card(QWidget):
         colors = self.palette()
         half = GAP / 2 + 0.5
         card = QRectF(self.rect()).adjusted(half, half, -half, -half)
-        painter.setPen(QPen(colors.mid().color(), 1))
-        painter.setBrush(colors.base())
+        painter.setPen(QPen((colors.accent() if self._is_lit else colors.mid()).color(), 1))
+        painter.setBrush(colors.accent() if self._is_lit else colors.base())
         painter.drawRoundedRect(card, RADIUS, RADIUS)
         if self.close_button.isVisible():  # show where it can be resized
             painter.setPen(
                 QPen(
-                    colors.placeholderText().color(),
+                    (colors.base() if self._is_lit else colors.placeholderText()).color(),
                     2,
                     Qt.PenStyle.SolidLine,
                     Qt.PenCapStyle.RoundCap,
