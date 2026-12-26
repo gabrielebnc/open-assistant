@@ -28,6 +28,7 @@ from openassist.window.main import DisplayWindow  # noqa: E402
 from openassist.window.panels import (  # noqa: E402
     ClockView,
     ConversationView,
+    ListeningView,
     ListPanelView,
     TimersView,
 )
@@ -44,6 +45,10 @@ def panel(name: str, kind: str, data: dict[str, Any]) -> dict[str, Any]:
 def shopping(*items: tuple[str, bool]) -> dict[str, Any]:
     rows = [{"id": number, "text": text, "done": done} for number, (text, done) in enumerate(items)]
     return panel("shopping", "list", {"items": rows})
+
+
+def listening(is_on: bool) -> dict[str, Any]:
+    return panel("listening", "listening", {"listening": is_on, "wake_word": "Hey Jarvis"})
 
 
 def all_panels() -> list[dict[str, Any]]:
@@ -64,6 +69,7 @@ class FakeServer(ThreadingHTTPServer):
         self.panels = all_panels()
         self.posts: list[Post] = []
         self.status = 200
+        self.version: int | None = None  # with a number, a display can wait for a change
         self._thread = threading.Thread(target=self.serve_forever, args=(0.01,), daemon=True)
         self._thread.start()
 
@@ -80,7 +86,12 @@ class FakeHandler(BaseHTTPRequestHandler):
     server: FakeServer
 
     def do_GET(self) -> None:
-        self._reply(200, {"panels": self.server.panels})
+        end = time.monotonic() + 0.5
+        while self.path == f"/panels?version={self.server.version}" and time.monotonic() < end:
+            time.sleep(0.005)
+        version = self.server.version
+        content = {} if version is None else {"version": version}
+        self._reply(200, {**content, "panels": self.server.panels})
 
     def do_POST(self) -> None:
         body = self.rfile.read(int(self.headers["Content-Length"]))
@@ -158,15 +169,16 @@ def list_view(window: DisplayWindow) -> ListPanelView:
 
 def grid_panels() -> list[dict[str, Any]]:
     todo = panel("todo", "list", {"items": []})
-    return [*all_panels(), todo]
+    return [*all_panels(), todo, listening(False)]
 
 
 FIRST = {
-    "time": Area(0, 0, 4, 2),
-    "timers": Area(0, 2, 4, 4),
+    "time": Area(0, 0, 7, 2),
+    "timers": Area(7, 0, 10, 2),
+    "listening": Area(0, 2, 4, 4),
     "talk": Area(0, 4, 4, 6),
-    "shopping": Area(4, 0, 7, 6),
-    "todo": Area(7, 0, 10, 6),
+    "shopping": Area(4, 2, 7, 6),
+    "todo": Area(7, 2, 10, 6),
 }
 TITLE = QPoint(60, 25)
 
@@ -368,6 +380,11 @@ def luminance(color: QColor) -> float:
     return 0.2126 * red + 0.7152 * green + 0.0722 * blue
 
 
+def contrast(colors: QPalette, one: QPalette.ColorRole, other: QPalette.ColorRole) -> float:
+    low, high = sorted(luminance(colors.color(role)) for role in (one, other))
+    return (high + 0.05) / (low + 0.05)
+
+
 @pytest.mark.parametrize("dark", [False, True], ids=["light", "dark"])
 def test_text_is_readable(app: QApplication, dark: bool) -> None:
     colors = style.palette(dark)
@@ -375,8 +392,8 @@ def test_text_is_readable(app: QApplication, dark: bool) -> None:
 
     for text in (role.Text, role.PlaceholderText):
         for background in (role.Base, role.AlternateBase):
-            low, high = sorted(luminance(colors.color(part)) for part in (text, background))
-            assert (high + 0.05) / (low + 0.05) >= 4.5, (text, background)
+            assert contrast(colors, text, background) >= 4.5, (text, background)
+    assert contrast(colors, role.Base, role.Accent) >= 4.5  # a panel that is lit
 
 
 def test_stopped_server_and_reconnect(harness: Harness) -> None:
@@ -393,6 +410,114 @@ def test_stopped_server_and_reconnect(harness: Harness) -> None:
     harness.restart()
     wait_until(lambda: window.views["shopping"].isEnabled())
     assert message.isHidden()
+
+
+def background(window: DisplayWindow, name: str) -> QColor:
+    """The colour of a panel near its upper edge, where it shows nothing else."""
+    card = window.board.cards[name]
+    point = card.mapTo(window, QPoint(card.width() // 2, 12))
+    return window.grab().toImage().pixelColor(point)
+
+
+def listening_view(window: DisplayWindow) -> ListeningView:
+    view = window.views["listening"]
+    assert isinstance(view, ListeningView)
+    return view
+
+
+def test_listening_panel_lights_up_without_waiting_for_the_timer(harness: Harness) -> None:
+    harness.server.version = 1
+    window = on_grid(harness)
+    view = listening_view(window)
+    colors = window.palette()
+    harness.opened[0][0]._timer.stop()
+    assert (view.is_lit, view.text) == (False, "Say “Hey Jarvis”")
+    assert background(window, "listening") == colors.color(QPalette.ColorRole.Base)
+
+    def send(version: int, is_on: bool) -> None:
+        harness.server.panels = [*grid_panels()[:-1], listening(is_on)]
+        harness.server.version = version
+        wait_until(lambda: view.is_lit == is_on)
+
+    for version, is_on in ((2, True), (3, False), (4, True)):
+        send(version, is_on)
+        role = QPalette.ColorRole.Accent if is_on else QPalette.ColorRole.Base
+        assert background(window, "listening") == colors.color(role)
+        assert background(window, "talk") == colors.color(QPalette.ColorRole.Base)
+
+    assert view.text == "Listening"
+
+
+def test_listening_panel_is_dark_without_a_connection(harness: Harness) -> None:
+    harness.server.panels = [listening(True)]
+    window = harness.connected()
+    view = listening_view(window)
+    assert view.is_lit
+
+    harness.server.stop()
+    wait_until(lambda: not view.is_lit)
+    assert view.text == ""
+    assert background(window, "listening") == window.palette().color(QPalette.ColorRole.Base)
+
+    harness.restart()
+    harness.server.panels = [listening(True)]
+    wait_until(lambda: view.is_lit)
+
+
+@pytest.mark.parametrize("word", ["Hey Jarvis", "Hey Mycroft"])
+def test_listening_text_fits_in_the_smallest_panel(harness: Harness, word: str) -> None:
+    layout = {"listening": [[0, 0, 2, 1], True]}
+    save_layout(harness, json.dumps(layout))
+    data = {"listening": False, "wake_word": word}
+    harness.server.panels = [panel("listening", "listening", data)]
+    window = harness.connected()
+    window.resize(window.minimumSize())
+    QApplication.processEvents()
+    view = listening_view(window)
+
+    font = QFont(view.font())
+    font.setPixelSize(15)
+    assert window.board.areas == {"listening": Area(0, 0, 2, 1)}
+    assert QFontMetrics(font).horizontalAdvance(view.text) <= view.width()
+    assert view.height() >= 4 * 15 - 6  # the wave, a space and the text
+
+
+def save_layout(harness: Harness, saved: str) -> None:
+    settings = QSettings(str(harness.layout), QSettings.Format.IniFormat)
+    settings.setValue("panels", saved)
+    settings.sync()
+
+
+@pytest.mark.parametrize(
+    ("saved", "expected"),
+    [
+        ({name: area for name, area in FIRST.items() if name != "listening"}, FIRST),
+        (
+            {
+                "time": Area(0, 0, 4, 2),
+                "timers": Area(0, 2, 4, 4),
+                "talk": Area(0, 4, 4, 6),
+                "shopping": Area(4, 0, 7, 6),
+                "todo": Area(7, 0, 10, 6),
+            },
+            {
+                "time": Area(0, 0, 4, 2),
+                "timers": Area(0, 2, 4, 4),
+                "talk": Area(0, 4, 4, 6),
+                "shopping": Area(4, 0, 7, 3),
+                "listening": Area(4, 3, 7, 6),
+                "todo": Area(7, 0, 10, 6),
+            },
+        ),
+    ],
+    ids=["free space", "full grid"],
+)
+def test_new_panel_joins_a_saved_layout(
+    harness: Harness, saved: dict[str, Area], expected: dict[str, Area]
+) -> None:
+    save_layout(harness, json.dumps({name: (area, True) for name, area in saved.items()}))
+
+    assert on_grid(harness).board.areas == expected
 
 
 def test_first_layout_is_made_of_square_cells(harness: Harness) -> None:
@@ -432,7 +557,7 @@ def test_time_is_dragged_at_its_middle(harness: Harness) -> None:
     middle = card.rect().center()
     assert card.childAt(middle) is None  # the pointer reaches the card itself
 
-    drag(card, middle, QPoint(0, 2 * board._cell()))
+    drag(card, middle, QPoint(4 * board._cell(), 0))
 
     assert board.areas == {**FIRST, "time": FIRST["timers"], "timers": FIRST["time"]}
 
@@ -444,22 +569,23 @@ def test_dragging_the_right_edge_resizes(harness: Harness, from_border: int) -> 
 
     drag(card, QPoint(card.width() - from_border, card.height() // 2), QPoint(board._cell(), 0))
 
-    assert board.areas == {**FIRST, "time": Area(0, 0, 5, 2), "shopping": Area(5, 0, 7, 6)}
-    assert card.geometry() == board._rectangle(Area(0, 0, 5, 2))
+    assert board.areas == {**FIRST, "time": Area(0, 0, 8, 2), "timers": Area(8, 0, 10, 2)}
+    assert card.geometry() == board._rectangle(Area(0, 0, 8, 2))
 
 
 def test_dragging_a_corner_resizes_both_ways(harness: Harness) -> None:
     board = on_grid(harness).board
-    card = board.cards["time"]
+    card = board.cards["timers"]
     cell = board._cell()
 
-    drag(card, QPoint(card.width() - 6, card.height() - 6), QPoint(cell, cell))
+    drag(card, QPoint(6, card.height() - 6), QPoint(-cell, cell))
 
     assert board.areas == {
         **FIRST,
-        "time": Area(0, 0, 5, 3),
-        "timers": Area(0, 3, 4, 4),
-        "shopping": Area(5, 0, 7, 6),
+        "timers": Area(6, 0, 10, 3),
+        "time": Area(0, 0, 6, 2),
+        "shopping": Area(4, 3, 7, 6),
+        "todo": Area(7, 3, 10, 6),
     }
 
 
@@ -538,7 +664,7 @@ def test_layout_is_restored(harness: Harness, late: bool) -> None:
     drag(card, QPoint(card.width() - 6, card.height() // 2), QPoint(board._cell(), 0))
     board.cards["talk"].close_button.click()
     saved = dict(board.areas)
-    assert saved["todo"] == Area(5, 0, 7, 6)
+    assert saved["timers"] == Area(8, 0, 10, 2)
     window.close()
 
     if late:
@@ -565,9 +691,7 @@ def test_layout_is_restored(harness: Harness, late: bool) -> None:
     ids=["not json", "not areas", "outside the grid"],
 )
 def test_damaged_layout_opens_all_panels(harness: Harness, saved: str) -> None:
-    settings = QSettings(str(harness.layout), QSettings.Format.IniFormat)
-    settings.setValue("panels", saved)
-    settings.sync()
+    save_layout(harness, saved)
 
     board = on_grid(harness).board
 

@@ -3,8 +3,16 @@
 from datetime import date
 from typing import Any
 
-from PySide6.QtCore import QLocale, Qt, QTime, QTimer, Signal
-from PySide6.QtGui import QFont, QFontMetrics, QResizeEvent, QTextBlockFormat, QTextCharFormat
+from PySide6.QtCore import QEvent, QLocale, QRectF, Qt, QTime, QTimer, Signal
+from PySide6.QtGui import (
+    QFont,
+    QFontMetrics,
+    QPainter,
+    QPaintEvent,
+    QResizeEvent,
+    QTextBlockFormat,
+    QTextCharFormat,
+)
 from PySide6.QtWidgets import (
     QAbstractItemView,
     QHeaderView,
@@ -28,9 +36,13 @@ def _capital(text: str) -> str:
 
 
 class PanelView(QWidget):
-    """Shows the data of one panel. `acted` carries an action and its arguments."""
+    """Shows the data of one panel. `acted` carries an action and its arguments.
+
+    `lit` asks to light up the whole panel, or to end that.
+    """
 
     acted = Signal(str, object)
+    lit = Signal(bool)
     smallest = (2, 2)  # cells
     has_title = True
 
@@ -226,9 +238,61 @@ class ConversationView(PanelView):
             cursor.insertText(message["text"], style)  # as plain text, never as HTML
 
 
+class ListeningView(PanelView):
+    """Lights up while the assistant listens to a command, and else says how to start one."""
+
+    smallest = (2, 1)
+    has_title = False
+    _BARS = (0.4, 0.75, 1.0, 0.75, 0.4)  # the heights of a sound wave
+
+    def __init__(self) -> None:
+        super().__init__()
+        self.setAttribute(Qt.WidgetAttribute.WA_TransparentForMouseEvents)  # moves the panel
+        self.is_lit = False
+        self.text = ""
+
+    def _draw(self, data: dict[str, Any]) -> None:
+        self.is_lit = data["listening"] and self.isEnabled()
+        hint = f"Say “{data['wake_word']}”" if self.isEnabled() else ""
+        self.text = "Listening" if self.is_lit else hint
+        self.setAccessibleName(self.text)
+        self.lit.emit(self.is_lit)
+        self.update()
+
+    def changeEvent(self, event: QEvent) -> None:
+        if event.type() == QEvent.Type.EnabledChange:  # nobody listens without a connection
+            self.redraw()
+        super().changeEvent(event)
+
+    def paintEvent(self, event: QPaintEvent) -> None:
+        painter = QPainter(self)
+        painter.setRenderHint(QPainter.RenderHint.Antialiasing)
+        colors = self.palette()
+        color = (colors.base() if self.is_lit else colors.placeholderText()).color()
+        size = max(15, min(self.height() // 7, self.width() // 12, 26))
+        wave = 2 * size
+        bar = wave / 7
+        top = (self.height() - wave - 2 * size) / 2
+        left = self.width() / 2 - 4.5 * bar
+        painter.setPen(Qt.PenStyle.NoPen)
+        painter.setBrush(color)
+        for number, part in enumerate(self._BARS):
+            height = part * wave if self.is_lit else bar
+            place = QRectF(left + 2 * number * bar, top + (wave - height) / 2, bar, height)
+            painter.drawRoundedRect(place, bar / 2, bar / 2)
+        font = QFont(self.font())
+        font.setPixelSize(size)
+        font.setWeight(QFont.Weight.DemiBold if self.is_lit else QFont.Weight.Normal)
+        painter.setFont(font)
+        painter.setPen(color)
+        line = QRectF(0, top + wave + 0.5 * size, self.width(), 1.5 * size)
+        painter.drawText(line, Qt.AlignmentFlag.AlignCenter, self.text)
+
+
 VIEWS: dict[str, type[PanelView]] = {
     "clock": ClockView,
     "list": ListPanelView,
     "timers": TimersView,
     "conversation": ConversationView,
+    "listening": ListeningView,
 }

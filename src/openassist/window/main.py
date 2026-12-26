@@ -25,10 +25,11 @@ _NOT_CONNECTED = "Not connected to the assistant. Start it with: openassist run 
 _TITLE_BAR = 32
 # Where panels are at first, by kind. A further panel of a kind gets the space that is left.
 _PLACES = {
-    "clock": [Area(0, 0, 4, 2)],
-    "timers": [Area(0, 2, 4, 4)],
+    "clock": [Area(0, 0, 7, 2)],
+    "timers": [Area(7, 0, 10, 2)],
+    "listening": [Area(0, 2, 4, 4)],
     "conversation": [Area(0, 4, 4, 6)],
-    "list": [Area(4, 0, 7, 6), Area(7, 0, 10, 6)],
+    "list": [Area(4, 2, 7, 6), Area(7, 2, 10, 6)],
 }
 
 
