@@ -1,5 +1,6 @@
 """Text to speech with Piper."""
 
+from collections.abc import Iterator
 from pathlib import Path
 
 import numpy as np
@@ -7,7 +8,6 @@ import numpy as np
 from openassist.contracts import AudioClip
 
 _SENTENCE_PAUSE_SECONDS = 0.15
-_EMPTY_SAMPLE_RATE = 22_050
 
 
 class PiperSynthesizer:
@@ -31,15 +31,9 @@ class PiperSynthesizer:
                 "Delete it and its .json file and run: openassist setup"
             ) from error
 
-    def synthesize(self, text: str) -> AudioClip:
-        parts: list[np.ndarray] = []
-        sample_rate = _EMPTY_SAMPLE_RATE
+    def synthesize(self, text: str) -> Iterator[AudioClip]:
+        """One clip per sentence, with a short pause at its end."""
         for chunk in self._voice.synthesize(text):
-            sample_rate = chunk.sample_rate
-            if parts:
-                pause = int(_SENTENCE_PAUSE_SECONDS * sample_rate)
-                parts.append(np.zeros(pause, dtype=np.int16))
-            parts.append(chunk.audio_int16_array)
-        if not parts:
-            return AudioClip(np.zeros(0, dtype=np.int16), sample_rate)
-        return AudioClip(np.concatenate(parts).astype(np.int16), sample_rate)
+            pause = np.zeros(int(_SENTENCE_PAUSE_SECONDS * chunk.sample_rate), dtype=np.int16)
+            samples = np.concatenate([chunk.audio_int16_array, pause])
+            yield AudioClip(samples, chunk.sample_rate)

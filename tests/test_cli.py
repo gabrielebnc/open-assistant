@@ -209,9 +209,9 @@ class FakeSynthesizer:
     def __init__(self, speech: FakeSpeech) -> None:
         self._speech = speech
 
-    def synthesize(self, text: str) -> AudioClip:
+    def synthesize(self, text: str) -> Iterator[AudioClip]:
         self._speech.spoken.append(text)
-        return AudioClip(np.zeros(1, dtype=np.int16), 22_050)
+        yield AudioClip(np.zeros(1, dtype=np.int16), 22_050)
 
 
 class FakePlayer:

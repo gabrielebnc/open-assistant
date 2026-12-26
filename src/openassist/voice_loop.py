@@ -6,6 +6,7 @@ import threading
 import time
 from collections import deque
 from collections.abc import Callable
+from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass
 
 from openassist.contracts import (
@@ -77,9 +78,19 @@ class VoiceLoop:
         self._incoming.put(text)
 
     def say(self, text: str) -> None:
-        """Synthesize and play `text`, returning when it has been spoken."""
-        if text:
-            self._player.play(self._synthesizer.synthesize(text))
+        """Speak `text`, returning when it has been spoken.
+
+        The next part is prepared while one is played, so a long reply starts soon.
+        """
+        if not text:
+            return
+        clips = self._synthesizer.synthesize(text)
+        clip = next(clips, None)
+        with ThreadPoolExecutor(max_workers=1) as worker:
+            while clip is not None:
+                upcoming = worker.submit(next, clips, None)
+                self._player.play(clip)
+                clip = upcoming.result()
 
     def run(self, stop: threading.Event) -> None:
         self._on_status("Ready")

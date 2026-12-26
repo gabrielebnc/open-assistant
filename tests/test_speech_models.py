@@ -16,9 +16,9 @@ from openassist.contracts import FRAME_SAMPLES, SAMPLE_RATE, Pcm, Plugin
 from openassist.intents import IntentRouter
 from openassist.plugins import clock, timers
 from openassist.registry import ToolRegistry
+from openassist.speech.piper import PiperSynthesizer
 from openassist.speech.recorder import UtteranceRecorder
 from openassist.speech.stt import WhisperTranscriber, whisper_model_path
-from openassist.speech.tts import PiperSynthesizer
 from openassist.speech.vad import SileroVad
 from openassist.speech.wake import MicroWakeWordDetector
 
@@ -85,11 +85,12 @@ def transcriber() -> WhisperTranscriber:
 
 def speak(synthesizer: PiperSynthesizer, sentence: str) -> MemorySource:
     """The sentence as microphone frames, with silence before and after it."""
-    clip = synthesizer.synthesize(sentence)
-    length = round(len(clip.samples) * SAMPLE_RATE / clip.sample_rate)
+    clips = list(synthesizer.synthesize(sentence))
+    samples = np.concatenate([clip.samples for clip in clips])
+    sample_rate = clips[0].sample_rate
+    length = round(len(samples) * SAMPLE_RATE / sample_rate)
     times = np.arange(length) / SAMPLE_RATE
-    clip_times = np.arange(len(clip.samples)) / clip.sample_rate
-    resampled = np.interp(times, clip_times, clip.samples).astype(np.int16)
+    resampled = np.interp(times, np.arange(len(samples)) / sample_rate, samples).astype(np.int16)
     before = np.zeros(SAMPLE_RATE, dtype=np.int16)
     after = np.zeros(2 * SAMPLE_RATE, dtype=np.int16)
     return MemorySource(np.concatenate([before, resampled, after]))
