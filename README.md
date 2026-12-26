@@ -1,7 +1,8 @@
 # openassist
 
 openassist is a voice assistant that runs on your own computer. It listens for a wake word,
-answers by voice, and uses only open-source software. No paid model or LLM API is used.
+answers by voice, and uses only open-source software. No paid model or LLM API is used, unless you
+turn on Claude (see "Using Claude").
 
 It answers simple requests, such as the time, the date and timers, without a language model. Fixed
 phrases are matched directly, and a very small model recognizes other wordings. Other requests go to
@@ -27,7 +28,8 @@ run the `pip install` command again.
 
 Run these in order. Step 1 keeps running in its own terminal while the assistant is used.
 
-1. Start the language model server. The first start downloads about 2.3 GB.
+1. Start the language model server. The first start downloads about 2.3 GB. Skip this step if you use
+   Claude instead (see "Using Claude").
 
    ```sh
    scripts/run-llm.sh
@@ -135,7 +137,8 @@ configuration turns it off or changes how sure it must be. `openassist --verbose
 decides for each request.
 
 Everything else, including web search, needs the language model server. If it is not running, the
-assistant says that it cannot reach its language model.
+assistant says that it cannot reach its language model. With Claude turned on, Claude gets these requests
+instead, and the server is not needed (see "Using Claude").
 
 ## Configuration
 
@@ -146,6 +149,8 @@ used. To use another file, pass `--config PATH` before the command, for example
 `config.example.toml` lists every setting with its default. Copy it to the path above and change what
 you need.
 
+Changes take effect when the assistant is started again.
+
 The wake word is set in `[speech]`:
 
 - `hey_jarvis` (default)
@@ -155,6 +160,55 @@ The wake word is set in `[speech]`:
 
 `wake_cutoff` sets how sure the detector must be. Raise it if the assistant wakes by mistake.
 
+## Using Claude
+
+Claude can answer instead of the local language model, which is then not needed. It is off by default. It
+uses [Claude Code](https://code.claude.com/docs) and your Claude subscription, so questions count against
+the limits of your plan. An API key is never used, even when `ANTHROPIC_API_KEY` is set.
+
+1. Install Claude Code and sign in. If you already use Claude Code on this computer, skip this step.
+
+   ```sh
+   claude auth login
+   ```
+
+2. Put this in `~/.config/openassist/config.toml`:
+
+   ```toml
+   [claude]
+   enabled = true
+   model = "haiku"
+   effort = "low"
+   ```
+
+   `model` is `haiku`, `sonnet`, `opus` or the full name of a model. `effort` is `low`, `medium`, `high`,
+   `xhigh` or `max`. For slow choices, also raise `request_timeout_seconds`, which is 20 by default.
+
+3. Start the assistant again. `openassist doctor` now checks the sign-in instead of the language model
+   server.
+
+What works and what does not:
+
+- The time, timers and lists work as before, without Claude, as long as the first two tiers recognize the
+  wording.
+- Claude answers everything else, from its own knowledge. It has no tools yet: it cannot search the web,
+  set a timer or change a list, and it says so. It also cannot read files, run commands, or see your other
+  Claude Code settings, connectors and plugins.
+- If Claude fails, the assistant says why: no network, no answer in 20 seconds, the limit of the plan, or
+  no sign-in. If `scripts/run-llm.sh` happens to be running, the local model answers instead, and the
+  Conversation panel shows the reason. After the limit of the plan is reached, Claude is left alone for 15
+  minutes.
+
+Claude remembers the conversation until 3 minutes after its last answer. Say "new question" or "forget
+that" to start over at once. Claude does not know what the first two tiers answered, so a follow-up to such
+an answer must be a full question.
+
+What leaves this computer: the requests that the first two tiers do not answer, with the date and time.
+They go to Anthropic. The answers of the clock, timers and lists are not sent. Claude Code adds the email
+address of your Claude account by itself. It saves no record of the conversation on this computer.
+
+To go back to the local model, set `enabled = false`.
+
 ## How the parts fit together
 
 ```
@@ -163,6 +217,7 @@ microphone -> wake word -> recorder (VAD) -> speech to text
                                              Assistant           (central manager)
                                            |     |     |
                        tier 1: IntentRouter      |     tier 3: LLMAgent -> llama-server
+                                           |     |          or ClaudeTier -> claude
                                            | tier 2: LightRouter
                                            |     |     |
                                             ToolRegistry
@@ -178,7 +233,9 @@ speaker <- text to speech <- reply / timer announcement
 - `IntentRouter` matches phrases that a plugin supplies. `LightRouter` compares the meaning of the
   request with example requests that a plugin supplies. `LLMAgent` sends the request to the language
   model, which picks a tool.
-- All tiers call tools through one `ToolRegistry`, so each tool is written once.
+- `ClaudeTier` takes the place of `LLMAgent` when Claude is enabled. It asks Claude through
+  `ClaudeConnector` and calls no tools. It only asks `LLMAgent` when Claude fails.
+- The other tiers call tools through one `ToolRegistry`, so each tool is written once.
 - The first two tiers report their answers to `LLMAgent`, so that "and in London?" works after them.
 - Plugins are found through the Python entry point group `openassist.plugins`.
 - `DisplayServer` offers the panels of the plugins and the conversation on `127.0.0.1`, as JSON over
@@ -304,7 +361,7 @@ If the SearXNG request fails, the assistant falls back to `ddgs`.
 
 ## Limits
 
-- Speech recognition, speech output and the language model run on your computer.
+- Speech recognition, speech output and the local language model run on your computer. Claude does not.
 - Web search sends your query to public search engines.
 - Search can fail. The assistant then says that search is unavailable.
 - Answers from web search can be wrong. The small language model only sees short extracts of the
