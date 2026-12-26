@@ -37,6 +37,7 @@ class Fakes:
         self.transcript = "what time is it"
         self.reply = "It is noon."
         self.respond_error: Exception | None = None
+        self.record_error: Exception | None = None
         self.broken_text: set[str] = set()
         self.prerolls: list[list[int]] = []
         self.timeouts: list[float] = []
@@ -86,6 +87,9 @@ class Fakes:
     def status(self, status: str) -> None:
         self.events.append(f"status {status}")
 
+    def listening(self, is_listening: bool) -> None:
+        self.events.append("lit" if is_listening else "dark")
+
     def clock(self) -> float:
         return self.now
 
@@ -97,6 +101,8 @@ class FakeRecorder(UtteranceRecorder):
     def record(self, source: FrameSource, preroll: Sequence[Pcm]) -> Pcm | None:
         self._fakes.events.append("record")
         self._fakes.prerolls.append([int(frame[0]) for frame in preroll])
+        if self._fakes.record_error is not None:
+            raise self._fakes.record_error
         return self._fakes.samples
 
 
@@ -112,6 +118,7 @@ def make_loop(fakes: Fakes) -> VoiceLoop:
         heard_chime=clip("heard"),
         alert_chime=clip("alert"),
         on_status=fakes.status,
+        on_listening=fakes.listening,
         clock=fakes.clock,
     )
 
@@ -138,7 +145,9 @@ def test_full_conversation_in_order(fakes: Fakes) -> None:
 
     assert fakes.events == [
         "status Listening",
+        "lit",
         "record",
+        "dark",
         "play heard",
         "transcribe",
         "status You: what time is it",
@@ -185,7 +194,7 @@ def test_no_speech(fakes: Fakes) -> None:
 
     wake_up(fakes, make_loop(fakes))
 
-    assert fakes.events == ["status Listening", "record", *CLEANUP]
+    assert fakes.events == ["status Listening", "lit", "record", "dark", *CLEANUP]
 
 
 def test_empty_transcript(fakes: Fakes) -> None:
@@ -195,7 +204,9 @@ def test_empty_transcript(fakes: Fakes) -> None:
 
     assert fakes.events == [
         "status Listening",
+        "lit",
         "record",
+        "dark",
         "play heard",
         "transcribe",
         *CLEANUP,
@@ -320,6 +331,21 @@ def test_exception_in_respond_does_not_end_the_loop(
     fakes.respond_error = None
     wake_up(fakes, loop)
     assert fakes.events[-3:] == ["play It is noon.", *CLEANUP]
+
+
+def test_listening_ends_when_recording_fails(fakes: Fakes) -> None:
+    fakes.record_error = RuntimeError("no microphone")
+
+    wake_up(fakes, make_loop(fakes))
+
+    assert fakes.events == [
+        "status Listening",
+        "lit",
+        "record",
+        "dark",
+        "play Sorry, something went wrong.",
+        *CLEANUP,
+    ]
 
 
 def test_failure_to_say_sorry_is_logged(fakes: Fakes, caplog: pytest.LogCaptureFixture) -> None:

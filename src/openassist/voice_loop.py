@@ -40,6 +40,10 @@ def _ignore_status(status: str) -> None:
     return None
 
 
+def _ignore_listening(is_listening: bool) -> None:
+    return None
+
+
 class VoiceLoop:
     """Connects the speech parts to `respond`. Only `announce` may be called from other threads."""
 
@@ -56,6 +60,7 @@ class VoiceLoop:
         heard_chime: AudioClip,
         alert_chime: AudioClip,
         on_status: Callable[[str], None] = _ignore_status,
+        on_listening: Callable[[bool], None] = _ignore_listening,
         clock: Callable[[], float] = time.monotonic,
     ) -> None:
         self._source = source
@@ -68,6 +73,7 @@ class VoiceLoop:
         self._heard_chime = heard_chime
         self._alert_chime = alert_chime
         self._on_status = on_status
+        self._on_listening = on_listening
         self._clock = clock
         self._incoming: queue.Queue[str] = queue.Queue()
         self._pending: list[_Announcement] = []
@@ -154,7 +160,11 @@ class VoiceLoop:
     def _exchange(self) -> None:
         """Record one command and speak the reply to it."""
         self._on_status("Listening")
-        samples = self._recorder.record(self._source, list(self._preroll))
+        self._on_listening(True)
+        try:
+            samples = self._recorder.record(self._source, list(self._preroll))
+        finally:
+            self._on_listening(False)
         if samples is None:
             return
         self._player.play(self._heard_chime)
