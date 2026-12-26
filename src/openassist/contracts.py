@@ -97,7 +97,7 @@ class Panel:
 
     name: str
     title: str
-    kind: Literal["clock", "list", "timers", "conversation"]
+    kind: Literal["clock", "list", "timers", "conversation", "listening"]
     read: Callable[[], Mapping[str, Any]]
     actions: Mapping[str, PanelAction] = field(default_factory=dict)
 

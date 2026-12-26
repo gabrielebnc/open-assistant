@@ -1,7 +1,7 @@
 """Composition of the text side of the assistant."""
 
 import logging
-from collections.abc import Callable
+from collections.abc import Callable, Sequence
 from pathlib import Path
 from types import TracebackType
 from typing import Self
@@ -10,7 +10,7 @@ from openassist.assistant import Assistant
 from openassist.claude.connector import ClaudeConnector
 from openassist.claude.tier import SYSTEM_PROMPT, ClaudeTier
 from openassist.config import Config
-from openassist.contracts import Responder
+from openassist.contracts import Panel, Responder
 from openassist.display.conversation import Conversation
 from openassist.display.server import DisplayServer
 from openassist.intents import IntentRouter
@@ -63,14 +63,12 @@ class App:
             self._client.close()
 
 
-def _serve_panels(
-    config: Config, registry: ToolRegistry, conversation: Conversation
-) -> DisplayServer | None:
+def _serve_panels(config: Config, panels: Sequence[Panel]) -> DisplayServer | None:
     """Start the server for displays. The assistant also works without it."""
     if config.display.mode == "off":
         return None
     try:
-        return DisplayServer([*registry.panels, conversation.panel()], config.display.port)
+        return DisplayServer(panels, config.display.port)
     except OSError as error:
         logger.warning(
             "No display: port %d cannot be used (%s). Is the assistant already running?",
@@ -81,9 +79,16 @@ def _serve_panels(
 
 
 def build_app(
-    config: Config, *, announce: Callable[[str], None], on_slow_tool: Callable[[], None]
+    config: Config,
+    *,
+    announce: Callable[[str], None],
+    on_slow_tool: Callable[[], None],
+    panels: Sequence[Panel] = (),
 ) -> App:
-    """Load the enabled plugins and connect the tiers to them."""
+    """Load the enabled plugins and connect the tiers to them.
+
+    `panels` are shown after those of the plugins and the conversation.
+    """
     conversation = Conversation()
 
     def announce_and_show(text: str) -> None:
@@ -124,4 +129,5 @@ def build_app(
     else:
         tiers.append(agent)
     assistant = Assistant(tiers, conversation.add)
-    return App(assistant, registry, client, _serve_panels(config, registry, conversation), claude)
+    display = _serve_panels(config, [*registry.panels, conversation.panel(), *panels])
+    return App(assistant, registry, client, display, claude)
