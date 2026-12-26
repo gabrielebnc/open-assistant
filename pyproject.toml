@@ -3,7 +3,7 @@ requires = ["hatchling"]
 build-backend = "hatchling.build"
 
 [project]
-name = "openassist"
+name = "openassistant"
 version = "0.1.0"
 description = "A local, open-source voice assistant"
 requires-python = ">=3.11"
@@ -21,16 +21,16 @@ window = ["PySide6-Essentials>=6.12,<7"]
 dev = ["mypy>=2.5", "pytest>=9", "ruff>=0.17"]
 
 [project.scripts]
-openassist = "openassist.cli:main"
+openassistant = "openassistant.cli:main"
 
-[project.entry-points."openassist.plugins"]
-clock = "openassist.plugins.clock:create_plugin"
-timers = "openassist.plugins.timers:create_plugin"
-lists = "openassist.plugins.lists:create_plugin"
-web_search = "openassist.plugins.web_search:create_plugin"
+[project.entry-points."openassistant.plugins"]
+clock = "openassistant.plugins.clock:create_plugin"
+timers = "openassistant.plugins.timers:create_plugin"
+lists = "openassistant.plugins.lists:create_plugin"
+web_search = "openassistant.plugins.web_search:create_plugin"
 
 [tool.hatch.build.targets.wheel]
-packages = ["src/openassist"]
+packages = ["src/openassistant"]
 
 [tool.ruff]
 line-length = 100

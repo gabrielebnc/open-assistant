@@ -4,11 +4,11 @@ from pathlib import Path
 
 import pytest
 
-from openassist.contracts import PluginContext, ToolError
-from openassist.intents import IntentRouter
-from openassist.plugins import clock, timers
-from openassist.plugins.durations import format_duration, parse_duration, split_duration
-from openassist.registry import ToolRegistry
+from openassistant.contracts import PluginContext, ToolError
+from openassistant.intents import IntentRouter
+from openassistant.plugins import clock, timers
+from openassistant.plugins.durations import format_duration, parse_duration, split_duration
+from openassistant.registry import ToolRegistry
 
 
 class FakeTimer:

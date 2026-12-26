@@ -6,7 +6,7 @@ from typing import Any
 
 import pytest
 
-from openassist.display import launcher
+from openassistant.display import launcher
 
 URL = "http://127.0.0.1:1234"
 
@@ -55,7 +55,7 @@ def test_window_runs_as_its_own_process(monkeypatch: pytest.MonkeyPatch, tmp_pat
     with launcher.window(URL, layout):
         assert process.calls == []
 
-    assert process.command == [sys.executable, "-m", "openassist.window.main", URL, str(layout)]
+    assert process.command == [sys.executable, "-m", "openassistant.window.main", URL, str(layout)]
     assert process.options["stdin"] == subprocess.DEVNULL
     assert process.calls == ["terminate", "wait"]
 

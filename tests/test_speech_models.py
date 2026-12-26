@@ -13,18 +13,18 @@ from typing import Literal
 import numpy as np
 import pytest
 
-from openassist.config import Config
-from openassist.contracts import FRAME_SAMPLES, SAMPLE_RATE, Pcm, Plugin, Synthesizer
-from openassist.intents import IntentRouter
-from openassist.plugins import clock, timers
-from openassist.registry import ToolRegistry
-from openassist.speech.kokoro import KokoroSynthesizer, kokoro_files
-from openassist.speech.piper import PiperSynthesizer
-from openassist.speech.recorder import UtteranceRecorder
-from openassist.speech.spoken_text import SpokenText
-from openassist.speech.stt import WhisperTranscriber, whisper_model_path
-from openassist.speech.vad import SileroVad
-from openassist.speech.wake import MicroWakeWordDetector
+from openassistant.config import Config
+from openassistant.contracts import FRAME_SAMPLES, SAMPLE_RATE, Pcm, Plugin, Synthesizer
+from openassistant.intents import IntentRouter
+from openassistant.plugins import clock, timers
+from openassistant.registry import ToolRegistry
+from openassistant.speech.kokoro import KokoroSynthesizer, kokoro_files
+from openassistant.speech.piper import PiperSynthesizer
+from openassistant.speech.recorder import UtteranceRecorder
+from openassistant.speech.spoken_text import SpokenText
+from openassistant.speech.stt import WhisperTranscriber, whisper_model_path
+from openassistant.speech.vad import SileroVad
+from openassistant.speech.wake import MicroWakeWordDetector
 
 pytestmark = pytest.mark.models
 
@@ -227,7 +227,7 @@ def run_and_fail(
     setup: str = "",
     proxy: str | None = None,
 ) -> "subprocess.CompletedProcess[str]":
-    """Run `openassist run` where loading fails, after the Python statements in `setup`.
+    """Run `openassistant run` where loading fails, after the Python statements in `setup`.
 
     This needs its own process, because the wake word library can crash Python here. The
     microphone is never opened, because loading fails first.
@@ -238,7 +238,9 @@ def run_and_fail(
         f"[speech]\nstt_model = '{stt_model}'\ntts_engine = '{tts_engine}'\n",
         encoding="utf-8",
     )
-    program = f"import sys\n{setup}\nfrom openassist.cli import main\nsys.exit(main(sys.argv[1:]))"
+    program = (
+        f"import sys\n{setup}\nfrom openassistant.cli import main\nsys.exit(main(sys.argv[1:]))"
+    )
     environment = dict(os.environ)
     if proxy is not None:
         environment |= {name: proxy for name in ("HTTPS_PROXY", "https_proxy")}
@@ -271,7 +273,7 @@ def test_run_reports_a_damaged_model(tmp_path: Path, part: float) -> None:
     assert result.returncode == 1
     assert result.stderr == (
         f"Could not load the speech models: {model} is not a complete Whisper model. "
-        "Delete it and run: openassist setup\n"
+        "Delete it and run: openassistant setup\n"
     )
 
 

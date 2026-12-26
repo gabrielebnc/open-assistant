@@ -1,7 +1,7 @@
 # Display protocol
 
 A display is a program that shows the panels of the assistant: the window for a Mac in
-`src/openassist/window/`, or another program or firmware for another device. It shares no code with the
+`src/openassistant/window/`, or another program or firmware for another device. It shares no code with the
 assistant. It only uses this protocol: JSON over HTTP.
 
 The assistant serves it at `http://127.0.0.1:8643` when `[display] mode` is `serve` or `window`. It only

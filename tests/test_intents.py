@@ -5,9 +5,9 @@ from typing import Any
 import pytest
 from pydantic import BaseModel
 
-from openassist.contracts import Exchange, Intent, Plugin, Responder, Tool, ToolError
-from openassist.intents import IntentRouter, normalize, tidy
-from openassist.registry import ToolRegistry
+from openassistant.contracts import Exchange, Intent, Plugin, Responder, Tool, ToolError
+from openassistant.intents import IntentRouter, normalize, tidy
+from openassistant.registry import ToolRegistry
 
 
 @pytest.mark.parametrize(

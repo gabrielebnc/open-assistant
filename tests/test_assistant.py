@@ -11,15 +11,15 @@ import numpy as np
 import pytest
 from numpy.typing import NDArray
 
-from openassist import app as app_module
-from openassist.app import build_app
-from openassist.assistant import LLM_UNAVAILABLE, Assistant
-from openassist.claude.connector import ErrorCode
-from openassist.claude.tier import FORGOTTEN, REASONS
-from openassist.config import ClaudeConfig, Config, DisplayConfig, LightConfig, LLMConfig
-from openassist.contracts import LLMUnavailableError
-from openassist.llm.agent import LLMAgent
-from openassist.llm.client import ChatClient
+from openassistant import app as app_module
+from openassistant.app import build_app
+from openassistant.assistant import LLM_UNAVAILABLE, Assistant
+from openassistant.claude.connector import ErrorCode
+from openassistant.claude.tier import FORGOTTEN, REASONS
+from openassistant.config import ClaudeConfig, Config, DisplayConfig, LightConfig, LLMConfig
+from openassistant.contracts import LLMUnavailableError
+from openassistant.llm.agent import LLMAgent
+from openassistant.llm.client import ChatClient
 
 
 class FakeResponder:
@@ -145,7 +145,7 @@ def test_built_app_without_the_light_model(
     with build_app(config, announce=no_op, on_slow_tool=no_op) as app:
         assert app.assistant.handle("what time is it").startswith("It's ")
         assert app.assistant.handle("got the time") == LLM_UNAVAILABLE
-    assert "The light model is missing or damaged. Run: openassist setup" in caplog.messages
+    assert "The light model is missing or damaged. Run: openassistant setup" in caplog.messages
 
 
 def test_built_app_with_the_light_model(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:

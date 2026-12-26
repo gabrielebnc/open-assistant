@@ -13,13 +13,13 @@ import httpx
 import pytest
 from pydantic import BaseModel
 
-from openassist.app import App, build_app
-from openassist.assistant import Assistant
-from openassist.config import Config, DisplayConfig, LightConfig, LLMConfig
-from openassist.contracts import Panel, PanelAction, ToolError
-from openassist.display import server as server_module
-from openassist.display.conversation import Conversation
-from openassist.display.server import DisplayServer
+from openassistant.app import App, build_app
+from openassistant.assistant import Assistant
+from openassistant.config import Config, DisplayConfig, LightConfig, LLMConfig
+from openassistant.contracts import Panel, PanelAction, ToolError
+from openassistant.display import server as server_module
+from openassistant.display.conversation import Conversation
+from openassistant.display.server import DisplayServer
 
 JSON = {"Content-Type": "application/json"}
 

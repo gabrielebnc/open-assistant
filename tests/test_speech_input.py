@@ -7,11 +7,11 @@ from typing import Any
 import numpy as np
 import pytest
 
-from openassist.contracts import FRAME_SAMPLES, SAMPLE_RATE, Pcm
-from openassist.speech.microphone import MicrophoneSource
-from openassist.speech.recorder import UtteranceRecorder
-from openassist.speech.vad import SileroVad
-from openassist.speech.wake import MicroWakeWordDetector
+from openassistant.contracts import FRAME_SAMPLES, SAMPLE_RATE, Pcm
+from openassistant.speech.microphone import MicrophoneSource
+from openassistant.speech.recorder import UtteranceRecorder
+from openassistant.speech.vad import SileroVad
+from openassistant.speech.wake import MicroWakeWordDetector
 
 SPEECH = 1000
 SILENCE = 0

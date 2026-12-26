@@ -5,12 +5,12 @@ from pathlib import Path
 
 import pytest
 
-from openassist.config import Config
-from openassist.intents import IntentRouter
-from openassist.light.encoder import SentenceEncoder, download_light_model
-from openassist.light.router import LightRouter
-from openassist.plugins import clock, timers
-from openassist.registry import ToolRegistry
+from openassistant.config import Config
+from openassistant.intents import IntentRouter
+from openassistant.light.encoder import SentenceEncoder, download_light_model
+from openassistant.light.router import LightRouter
+from openassistant.plugins import clock, timers
+from openassistant.registry import ToolRegistry
 
 pytestmark = pytest.mark.models
 

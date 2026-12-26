@@ -4,8 +4,8 @@ from pathlib import Path
 import httpx
 import pytest
 
-from openassist.light import encoder
-from openassist.light.encoder import (
+from openassistant.light import encoder
+from openassistant.light.encoder import (
     download_light_model,
     light_model_files,
     light_model_is_ready,
