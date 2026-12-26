@@ -46,6 +46,24 @@ def test_bad_display_setting_is_rejected(tmp_path: Path, line: str) -> None:
         load_config(path)
 
 
+def test_claude_is_off_until_it_is_enabled(tmp_path: Path) -> None:
+    assert not Config().claude.enabled
+    path = tmp_path / "config.toml"
+    path.write_text('[claude]\nenabled = true\nmodel = "opus"\neffort = "high"\n', encoding="utf-8")
+    claude = load_config(path).claude
+    assert (claude.enabled, claude.model, claude.effort) == (True, "opus", "high")
+
+
+@pytest.mark.parametrize(
+    "line", ['effort = "enormous"', 'model = ""', "request_timeout_seconds = 0"]
+)
+def test_bad_claude_setting_is_rejected(tmp_path: Path, line: str) -> None:
+    path = tmp_path / "config.toml"
+    path.write_text(f"[claude]\n{line}\n", encoding="utf-8")
+    with pytest.raises(ValidationError):
+        load_config(path)
+
+
 def test_explicit_missing_path_raises(tmp_path: Path) -> None:
     with pytest.raises(FileNotFoundError):
         load_config(tmp_path / "missing.toml")

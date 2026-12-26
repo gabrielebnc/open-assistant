@@ -23,6 +23,15 @@ class LLMConfig(_Section):
     history_seconds: float = 300.0
 
 
+class ClaudeConfig(_Section):
+    enabled: bool = False
+    model: str = Field(default="haiku", min_length=1)
+    effort: Literal["low", "medium", "high", "xhigh", "max"] = "low"
+    request_timeout_seconds: float = Field(default=20.0, gt=0)
+    session_timeout_seconds: float = Field(default=180.0, gt=0)
+    rate_limit_pause_seconds: float = Field(default=900.0, ge=0)
+
+
 class LightConfig(_Section):
     enabled: bool = True
     threshold: float = Field(default=0.6, gt=0, lt=1)
@@ -43,6 +52,7 @@ class DisplayConfig(_Section):
 class Config(_Section):
     data_dir: Annotated[Path, AfterValidator(Path.expanduser)] = DEFAULT_DATA_DIR
     enabled_plugins: tuple[str, ...] = ("clock", "timers", "lists", "web_search")
+    claude: ClaudeConfig = ClaudeConfig()
     display: DisplayConfig = DisplayConfig()
     light: LightConfig = LightConfig()
     llm: LLMConfig = LLMConfig()

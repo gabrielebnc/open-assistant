@@ -15,6 +15,22 @@ mode = "off"
 # Port for displays. Only programs on this computer can connect.
 port = 8643
 
+[claude]
+# Answer questions with Claude, through Claude Code and your Claude subscription. What you ask then
+# leaves this computer. See "Using Claude" in README.md.
+enabled = false
+# "haiku", "sonnet", "opus", or the full name of a model.
+model = "haiku"
+# How much Claude thinks: "low", "medium", "high", "xhigh" or "max". More is slower and uses up more
+# of the limits of your plan.
+effort = "low"
+# How long to wait for an answer, in seconds.
+request_timeout_seconds = 20.0
+# Earlier questions are remembered for this many seconds after the last answer.
+session_timeout_seconds = 180.0
+# How long to leave Claude alone after the limit of the plan is reached, in seconds.
+rate_limit_pause_seconds = 900.0
+
 [llm]
 # OpenAI-compatible server. llama-server (scripts/run-llm.sh) listens here.
 base_url = "http://127.0.0.1:8642/v1"
