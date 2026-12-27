@@ -1,8 +1,8 @@
 import pytest
 
-from openassist.claude.connector import ErrorCode, Reply
-from openassist.claude.tier import FORGOTTEN, NO_ANSWER, REASONS, ClaudeTier
-from openassist.contracts import LLMUnavailableError
+from openassistant.claude.connector import ErrorCode, Reply
+from openassistant.claude.tier import FORGOTTEN, NO_ANSWER, REASONS, ClaudeTier
+from openassistant.contracts import LLMUnavailableError
 
 
 class FakeConnector:

@@ -1,6 +1,6 @@
 import pytest
 
-from openassist.text import clean_for_speech
+from openassistant.text import clean_for_speech
 
 
 @pytest.mark.parametrize(

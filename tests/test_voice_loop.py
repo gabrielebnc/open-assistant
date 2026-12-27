@@ -5,9 +5,9 @@ from collections.abc import Iterator, Sequence
 import numpy as np
 import pytest
 
-from openassist.contracts import FRAME_SAMPLES, AudioClip, FrameSource, Pcm
-from openassist.speech.recorder import UtteranceRecorder
-from openassist.voice_loop import VoiceLoop
+from openassistant.contracts import FRAME_SAMPLES, AudioClip, FrameSource, Pcm
+from openassistant.speech.recorder import UtteranceRecorder
+from openassistant.voice_loop import VoiceLoop
 
 WAKE = 1  # value of a frame that the fake detector takes for the wake word
 QUIET = 0

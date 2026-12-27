@@ -5,9 +5,9 @@ import pytest
 from numpy.typing import NDArray
 from pydantic import BaseModel
 
-from openassist.contracts import Examples, Exchange, Plugin, Responder, Tool, ToolError
-from openassist.light.router import LightRouter
-from openassist.registry import ToolRegistry
+from openassistant.contracts import Examples, Exchange, Plugin, Responder, Tool, ToolError
+from openassistant.light.router import LightRouter
+from openassistant.registry import ToolRegistry
 
 
 class Args(BaseModel):
@@ -77,6 +77,6 @@ def test_tool_error_is_the_reply_and_is_not_reported() -> None:
 
 
 def test_router_logs_its_choice(caplog: pytest.LogCaptureFixture) -> None:
-    with caplog.at_level(logging.DEBUG, logger="openassist.light.router"):
+    with caplog.at_level(logging.DEBUG, logger="openassistant.light.router"):
         make_router([]).respond("who won the match")
     assert "Light tier: other" in caplog.text

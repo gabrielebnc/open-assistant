@@ -13,11 +13,11 @@ import httpx
 import numpy as np
 import pytest
 
-from openassist import cli
-from openassist.config import Config
-from openassist.contracts import FRAME_SAMPLES, AudioClip, Panel, Pcm
-from openassist.display.server import DisplayServer
-from openassist.speech.player import tone
+from openassistant import cli
+from openassistant.config import Config
+from openassistant.contracts import FRAME_SAMPLES, AudioClip, Panel, Pcm
+from openassistant.display.server import DisplayServer
+from openassistant.speech.player import tone
 
 VOICE_LIBRARIES = ("sounddevice", "pywhispercpp", "piper_tts", "pymicro_wakeword", "pysilero_vad")
 
@@ -332,7 +332,7 @@ def test_missing_voice_extra_exits_2(
     assert cli.main(["--config", write_config(tmp_path), command]) == 2
 
     assert capsys.readouterr().err == (
-        "Voice support is not installed. Run: pip install 'openassist[voice]'\n"
+        "Voice support is not installed. Run: pip install 'openassistant[voice]'\n"
     )
 
 
@@ -525,9 +525,9 @@ def test_doctor_reports_a_damaged_model(
 
     failed = [line for line in capsys.readouterr().out.splitlines() if line.startswith("FAIL")]
     if damaged == "Light model":
-        assert failed == ["FAIL  Light model: openassist setup"]
+        assert failed == ["FAIL  Light model: openassistant setup"]
     else:
-        hint = "delete damaged files, then run: openassist setup"
+        hint = "delete damaged files, then run: openassistant setup"
         assert failed == [f"FAIL  Speech models: {hint}"]
 
 
@@ -629,7 +629,7 @@ def test_without_the_display_option_there_is_no_window_and_no_server(
 
     install_fake_speech(monkeypatch)
     window = install_fake_window(monkeypatch)
-    monkeypatch.setattr("openassist.app.DisplayServer", fail)
+    monkeypatch.setattr("openassistant.app.DisplayServer", fail)
     monkeypatch.setattr("sys.stdin", io.StringIO("what time is it\n"))
     config = write_config(tmp_path, f"[display]\nport = {free_port()}")
 
@@ -663,12 +663,12 @@ def test_text_without_a_window_when_the_port_is_taken(
 def test_display_without_the_window_library_exits_2(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
 ) -> None:
-    monkeypatch.setitem(sys.modules, "openassist.window.main", None)
+    monkeypatch.setitem(sys.modules, "openassistant.window.main", None)
 
     assert cli.main(["--config", write_config(tmp_path), "display"]) == 2
 
     assert capsys.readouterr().err == (
-        "The display window is not installed. Run: pip install 'openassist[window]'\n"
+        "The display window is not installed. Run: pip install 'openassistant[window]'\n"
     )
 
 
@@ -676,7 +676,7 @@ def test_import_and_text_mode_need_no_voice_library(tmp_path: Path) -> None:
     optional = (*VOICE_LIBRARIES, "PySide6")
     script = f"""
 import sys
-from openassist.cli import main
+from openassistant.cli import main
 loaded = [name for name in {optional!r} if name in sys.modules]
 assert not loaded, loaded
 for name in {optional!r}:

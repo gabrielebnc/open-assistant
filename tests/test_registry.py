@@ -8,8 +8,8 @@ from typing import Any
 import pytest
 from pydantic import BaseModel
 
-import openassist.registry
-from openassist.contracts import (
+import openassistant.registry
+from openassistant.contracts import (
     Examples,
     Intent,
     Panel,
@@ -19,7 +19,7 @@ from openassist.contracts import (
     Tool,
     ToolError,
 )
-from openassist.registry import ToolRegistry, load_plugins
+from openassistant.registry import ToolRegistry, load_plugins
 
 
 class EchoArgs(BaseModel):
@@ -207,10 +207,10 @@ class FakeEntryPoint:
 
 def fake_entry_points(monkeypatch: pytest.MonkeyPatch, *entries: FakeEntryPoint) -> None:
     def fake(*, group: str) -> tuple[FakeEntryPoint, ...]:
-        assert group == "openassist.plugins"
+        assert group == "openassistant.plugins"
         return entries
 
-    monkeypatch.setattr(openassist.registry, "entry_points", fake)
+    monkeypatch.setattr(openassistant.registry, "entry_points", fake)
 
 
 def factory_for(tool: str, contexts: list[PluginContext]) -> PluginFactory:

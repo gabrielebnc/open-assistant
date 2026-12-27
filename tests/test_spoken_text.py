@@ -3,8 +3,8 @@ from collections.abc import Iterator
 import numpy as np
 import pytest
 
-from openassist.contracts import AudioClip
-from openassist.speech.spoken_text import SpokenText
+from openassistant.contracts import AudioClip
+from openassistant.speech.spoken_text import SpokenText
 
 
 class Engine:

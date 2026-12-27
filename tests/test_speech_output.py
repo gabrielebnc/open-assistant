@@ -10,10 +10,10 @@ from typing import Any
 import numpy as np
 import pytest
 
-from openassist.contracts import AudioClip, Pcm
-from openassist.speech.piper import PiperSynthesizer
-from openassist.speech.player import SpeakerPlayer, tone
-from openassist.speech.stt import WhisperTranscriber, clean_transcript, is_whisper_model
+from openassistant.contracts import AudioClip, Pcm
+from openassistant.speech.piper import PiperSynthesizer
+from openassistant.speech.player import SpeakerPlayer, tone
+from openassistant.speech.stt import WhisperTranscriber, clean_transcript, is_whisper_model
 
 
 def fake_module(monkeypatch: pytest.MonkeyPatch, name: str, **attributes: Any) -> None:
